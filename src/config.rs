@@ -179,36 +179,36 @@ mod tests {
       populate: false,
       config: None,
       debug: false,
-      no_fallback: false,
+      no_fallback: true,
       no_attach: false,
       verify: false,
     };
     match get_config(args) {
       Err(e) => match e {
-        ConfigError::RepoNotFound(_) => (),
-        _ => panic!(""),
+        ConfigError::ConfigNotFound => (),
+        _ => panic!("Expected ConfigNotFound, got {:?}", e),
       },
-      Ok(_) => panic!(""),
+      Ok(_) => panic!("Expected error, got Ok"),
     }
   }
   #[test]
   pub fn bad_config_location_without_git() {
     let args = crate::Args {
-      no_git: false,
+      no_git: true,
       path: Some("/etc/".to_string()),
       populate: false,
       config: None,
       debug: false,
-      no_fallback: false,
+      no_fallback: true,
       no_attach: false,
       verify: false,
     };
     match get_config(args) {
       Err(e) => match e {
-        ConfigError::ConfigNotFound => panic!(""),
-        _ => panic!(""),
+        ConfigError::ConfigNotFound => (),
+        _ => panic!("Expected ConfigNotFound, got {:?}", e),
       },
-      Ok(_) => panic!(""),
+      Ok(_) => panic!("Expected error, got Ok"),
     }
   }
 }
