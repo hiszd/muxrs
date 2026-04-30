@@ -62,10 +62,7 @@ fn process(s: String, args: crate::Args) -> Result<String, ConfigPostProcessErro
     Some(c) => {
       let mut buf = s;
       for i in c {
-        match replace(buf, i, args.clone()) {
-          Ok(r) => buf = r,
-          Err(e) => return Err(e),
-        }
+        buf = replace(buf, i, args.clone())?;
       }
       tracing::info!("processed: {}", buf);
       Ok(buf.to_string())
