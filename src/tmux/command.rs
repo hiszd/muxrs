@@ -1,3 +1,19 @@
+//! # Tmux Command Module
+//!
+//! This module provides Rust bindings for executing tmux commands.
+//! Each function corresponds to a specific tmux command.
+//!
+//! ## Available Commands
+//! - `new_session`: Creates a new tmux session
+//! - `attach`: Attaches to an existing tmux session
+//! - `kill_window`: Kills a tmux window
+//! - `select_window`: Selects/focuses a tmux window
+//! - `split_window`: Splits a window into multiple panes
+//! - `new_window`: Creates a new window in a session
+//! - `rename_window`: Renames an existing window
+//! - `respawn_window`: Respawns a window with a new command
+//! - `send_keys`: Sends keystrokes to a pane
+
 use std::{
   os::unix::process::CommandExt,
   process::Command,
@@ -14,6 +30,14 @@ pub enum TmuxCommandError {
   UnknownError(String),
 }
 
+/// Creates a new tmux session with the given name and optional starting directory.
+///
+/// # Arguments
+/// * `name` - Name of the new session
+/// * `start_dir` - Optional starting directory for the session
+///
+/// # Returns
+/// Ok(()) on success, or TmuxCommandError on failure.
 // tmux new-session -d -s {session_name}
 #[allow(dead_code)]
 pub fn new_session(name: String, start_dir: Option<String>) -> Result<(), TmuxCommandError> {
@@ -32,6 +56,12 @@ pub fn new_session(name: String, start_dir: Option<String>) -> Result<(), TmuxCo
   }
 }
 
+/// Attaches to an existing tmux session.
+///
+/// # Arguments
+/// * `session` - The session schema containing the session name to attach to
+///
+/// Note: This function uses `exec()` which replaces the current process.
 // tmux focus-window -t {sessionname}:{windowname}
 #[allow(dead_code)]
 pub fn attach(session: &SessionSchema) -> TmuxCommandError {
@@ -47,6 +77,11 @@ pub fn attach(session: &SessionSchema) -> TmuxCommandError {
 *                Window Commands
 ********************************************** */
 
+/// Kills a window in a tmux session.
+///
+/// # Arguments
+/// * `session_id` - The session identifier
+/// * `window_id` - The window identifier to kill
 // tmux
 #[allow(dead_code)]
 pub fn kill_window(session_id: &str, window_id: &str) -> Result<(), TmuxCommandError> {
@@ -65,6 +100,11 @@ pub fn kill_window(session_id: &str, window_id: &str) -> Result<(), TmuxCommandE
   }
 }
 
+/// Selects/focuses a window in a tmux session.
+///
+/// # Arguments
+/// * `session_id` - The session identifier
+/// * `window_id` - The window identifier to select
 // tmux select-window -t {session}:{window}
 #[allow(dead_code)]
 pub fn select_window(session_id: &str, window_id: &str) -> Result<(), TmuxCommandError> {
@@ -83,6 +123,14 @@ pub fn select_window(session_id: &str, window_id: &str) -> Result<(), TmuxComman
   }
 }
 
+/// Splits a window into multiple panes.
+///
+/// # Arguments
+/// * `session_id` - The session identifier
+/// * `window_id` - The window identifier to split
+/// * `session_sdir` - Session's starting directory (fallback)
+/// * `window_sdir` - Window's starting directory
+/// * `vertical` - If true, split vertically; otherwise horizontal
 // tmux split-window -t {session}:{window}
 #[allow(dead_code)]
 pub fn split_window(
@@ -114,6 +162,11 @@ pub fn split_window(
   }
 }
 
+/// Creates a new window in a tmux session.
+///
+/// # Arguments
+/// * `session` - The session schema
+/// * `window` - The window schema containing name and starting directory
 // tmux new-window -t {session}:{index} -n {window_name}
 #[allow(dead_code)]
 pub fn new_window(
@@ -143,6 +196,12 @@ pub fn new_window(
   }
 }
 
+/// Renames a window in a tmux session.
+///
+/// # Arguments
+/// * `index` - The window index (0, 1, 2, etc.)
+/// * `name` - Current window name (used in target specification)
+/// * `new_name` - The new name for the window
 // tmux rename-window -t {session}:0 {window_name}
 #[allow(dead_code)]
 pub fn rename_window(index: usize, name: &str, new_name: &str) -> Result<(), TmuxCommandError> {
@@ -162,6 +221,12 @@ pub fn rename_window(index: usize, name: &str, new_name: &str) -> Result<(), Tmu
   }
 }
 
+/// Respawns a window with a new starting directory.
+///
+/// # Arguments
+/// * `session_id` - The session identifier
+/// * `window_id` - The window identifier to respawn
+/// * `path` - The new starting directory for the window
 // tmux respawn-window -t {session_id}:{window_id} -c {path}
 #[allow(dead_code)]
 pub fn respawn_window(
@@ -190,6 +255,13 @@ pub fn respawn_window(
 *                Pane Commands
 ********************************************** */
 
+/// Sends keystrokes/commands to a pane in a tmux window.
+///
+/// # Arguments
+/// * `session_name` - The session name
+/// * `window_name` - The window name
+/// * `keys` - The keys/command to send
+/// * `pane` - Optional pane index (None for default pane)
 pub fn send_keys(
   session_name: &str,
   window_name: &str,

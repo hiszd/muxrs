@@ -1,3 +1,16 @@
+//! # Tmux Module
+//!
+//! This module provides Rust bindings for tmux operations.
+//! It is split into two submodules:
+//!
+//! - `command`: Functions that execute tmux commands (new-session, new-window, send-keys, etc.)
+//! - `query`: Functions that query tmux state (list-windows, has-session, etc.)
+//!
+//! ## Session Management
+//!
+//! The `Session` struct is the main interface for interacting with a tmux session.
+//! It provides methods to create windows, split panes, send commands, and more.
+
 use crate::config::schema::{
   SessionSchema,
   WindowSchema,
@@ -15,12 +28,23 @@ pub enum TmuxError {
   UnknownError(String),
 }
 
+/// Represents a tmux session with its configuration.
+///
+/// This struct provides methods to manage windows, panes, and commands
+/// within the tmux session.
 pub struct Session {
   name: String,
   config: SessionSchema,
 }
 
 impl Session {
+  /// Creates a new tmux session or returns an error if it already exists.
+  ///
+  /// # Arguments
+  /// * `session` - The session schema containing name and starting directory
+  ///
+  /// # Returns
+  /// A new `Session` instance, or TmuxError if creation fails.
   pub fn new(session: SessionSchema) -> Result<Session, TmuxError> {
     match query::session_exists(session.name.clone()) {
       Ok(b) => match b {
@@ -70,6 +94,12 @@ impl Session {
   /* -----------------------Actions--------------------------- */
   /* --------------------------------------------------------- */
 
+  /// Renames a window in the tmux session.
+  ///
+  /// # Arguments
+  /// * `index` - The window index (0, 1, 2, etc.)
+  /// * `name` - Current window name (used in target specification)
+  /// * `new_name` - The new name for the window
   pub fn rename_window(&self, index: usize, name: &str) -> Result<(), TmuxError> {
     match command::rename_window(index, &self.name, name) {
       Ok(_) => Ok(()),
@@ -77,6 +107,11 @@ impl Session {
     }
   }
 
+  /// Respawns a window with a new starting directory.
+  ///
+  /// # Arguments
+  /// * `window_name` - The window identifier to respawn
+  /// * `path` - The new starting directory for the window
   pub fn respawn_window(&self, window_name: &str, path: &str) -> Result<(), TmuxError> {
     match command::respawn_window(&self.name, window_name, path) {
       Ok(_) => Ok(()),
@@ -84,6 +119,10 @@ impl Session {
     }
   }
 
+  /// Creates a new window in the tmux session.
+  ///
+  /// # Arguments
+  /// * `config` - The window schema containing name and starting directory
   pub fn new_window(&self, config: &WindowSchema) -> Result<(), TmuxError> {
     match command::new_window(&self.config, config) {
       Ok(_) => Ok(()),
@@ -91,6 +130,10 @@ impl Session {
     }
   }
 
+  /// Kills a window in the tmux session.
+  ///
+  /// # Arguments
+  /// * `window_id` - The window identifier to kill
   pub fn kill_window(&self, window_id: &str) -> Result<(), TmuxError> {
     match command::kill_window(&self.config.name, window_id) {
       Ok(_) => Ok(()),
@@ -98,6 +141,12 @@ impl Session {
     }
   }
 
+  /// Splits a window into multiple panes.
+  ///
+  /// # Arguments
+  /// * `window_id` - The window identifier to split
+  /// * `window_sdir` - Window's starting directory
+  /// * `vertical` - If true, split vertically; otherwise horizontal
   pub fn split_window(
     &self,
     window_id: &str,
@@ -116,6 +165,12 @@ impl Session {
     }
   }
 
+  /// Sends keystrokes/commands to a pane in a window.
+  ///
+  /// # Arguments
+  /// * `window` - The window schema
+  /// * `keys` - The keys/command to send
+  /// * `pane` - Optional pane index (None for default pane)
   pub fn send_keys(
     &self,
     window: &crate::config::schema::WindowSchema,
@@ -128,6 +183,10 @@ impl Session {
     }
   }
 
+  /// Selects/focuses a window in the tmux session.
+  ///
+  /// # Arguments
+  /// * `window` - The window schema containing the window name
   pub fn select_window(&self, window: &WindowSchema) -> Result<(), TmuxError> {
     match command::select_window(&self.config.name, &window.name) {
       Ok(_) => Ok(()),

@@ -1,3 +1,14 @@
+//! # Tmux Query Module
+//!
+//! This module provides functions to query tmux state and information.
+//! Unlike the `command` module which executes actions, this module
+//! retrieves information about existing sessions, windows, and panes.
+//!
+//! ## Available Queries
+//! - `get_windows`: Lists all windows in a tmux session
+//! - `session_exists`: Checks if a session with the given name exists
+//! - `list_sessions`: Lists all existing tmux sessions
+
 use std::process::Command;
 
 use regex::Regex;
@@ -22,11 +33,20 @@ pub struct TmuxWindow {
 
 #[allow(dead_code)]
 #[derive(thiserror::Error, Debug)]
+/// Errors that can occur when querying tmux state.
 pub enum TmuxQueryError {
+  /// An unknown error occurred during the query operation.
   #[error("Unknown Error: {0}")]
   UnknownError(String),
 }
 
+/// Retrieves all windows in the specified tmux session.
+///
+/// # Arguments
+/// * `session` - The session schema containing the session name
+///
+/// # Returns
+/// A vector of TmuxWindow structs, or TmuxQueryError on failure.
 pub fn get_windows(session: &SessionSchema) -> Result<Vec<TmuxWindow>, TmuxQueryError> {
   match Command::new("tmux")
     .arg("list-windows")

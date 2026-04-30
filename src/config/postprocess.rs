@@ -1,3 +1,23 @@
+//! # Config Post-Processing Module
+//!
+//! This module handles variable extrapolation in muxrs configuration files.
+//! Variables like `%current_directory%` and `%selected_directory%` are
+//! replaced with their actual values at runtime.
+//!
+//! ## Supported Variables
+//!
+//! | Variable | Description |
+//! |----------|-------------|
+//! | `%current_directory%` | Current working directory |
+//! | `%current_directory_short%` | Basename of current directory |
+//! | `%selected_directory%` | Path from CLI argument or current directory |
+//! | `%selected_directory_short%` | Basename of selected directory |
+//!
+//! ## Usage
+//!
+//! The `extrapolate` function processes a `ConfigSchema` and replaces
+//! all variable references with their actual values based on the provided arguments.
+
 use regex::Regex;
 
 use super::schema::{
@@ -16,7 +36,7 @@ struct Capture {
 
 #[allow(dead_code)]
 #[derive(thiserror::Error, Debug)]
-pub enum ConfigPostProcessError {
+pub enum ExtrapolationError {
   #[error("No path specified: {0}")]
   NoPath(String),
   #[error("Invalid replacement: {0}")]
@@ -25,38 +45,53 @@ pub enum ConfigPostProcessError {
   UnknownError(String),
 }
 
-pub fn extrapolate(config: ConfigSchema, args: crate::Args) -> ConfigSchema {
-  ConfigSchema {
+/// Processes a configuration and replaces all variable references with actual values.
+///
+/// # Arguments
+/// * `config` - The configuration schema to process
+/// * `args` - Command-line arguments (used for path resolution)
+///
+/// # Returns
+/// A new `ConfigSchema` with all variables replaced, or an error.
+pub fn extrapolate(
+  config: ConfigSchema,
+  args: crate::Args,
+) -> Result<ConfigSchema, ExtrapolationError> {
+  Ok(ConfigSchema {
     session: SessionSchema {
-      name: process(config.session.name.clone(), args.clone()).unwrap(),
+      name: process(config.session.name.clone(), args.clone())?,
       starting_dir: {
         config
           .session
           .starting_dir
           .clone()
-          .map(|s| process(s.clone(), args.clone()).unwrap())
+          .map(|s| process(s, args.clone()))
+          .transpose()?
       },
     },
     windows: {
       config
         .windows
         .iter()
-        .map(|w| WindowSchema {
-          name: process(w.name.clone(), args.clone()).unwrap(),
-          starting_dir: {
-            w.starting_dir
-              .as_ref()
-              .map(|s| process(s.to_string(), args.clone()).unwrap())
-          },
-          set_active: w.set_active,
-          panes: w.panes.clone(),
+        .map(|w| {
+          Ok(WindowSchema {
+            name: process(w.name.clone(), args.clone())?,
+            starting_dir: {
+              w.starting_dir
+                .as_ref()
+                .map(|s| process(s.to_string(), args.clone()))
+                .transpose()?
+            },
+            set_active: w.set_active,
+            panes: w.panes.clone(),
+          })
         })
-        .collect::<Vec<WindowSchema>>()
+        .collect::<Result<Vec<WindowSchema>, ExtrapolationError>>()?
     },
-  }
+  })
 }
 
-fn process(s: String, args: crate::Args) -> Result<String, ConfigPostProcessError> {
+fn process(s: String, args: crate::Args) -> Result<String, ExtrapolationError> {
   tracing::info!("processing: {:?}", &s);
   match find(s.clone()) {
     Some(c) => {
@@ -71,6 +106,13 @@ fn process(s: String, args: crate::Args) -> Result<String, ConfigPostProcessErro
   }
 }
 
+/// Finds all variable references (text surrounded by %) in a string.
+///
+/// # Arguments
+/// * `s` - The string to search for variable references
+///
+/// # Returns
+/// A vector of `Capture` structs representing each variable reference, or None if no variables found.
 fn find(s: String) -> Option<Vec<Capture>> {
   // create a new regex that will test to see if there is any characters surrounded by % and
   // capture them for replacement
@@ -91,11 +133,11 @@ fn find(s: String) -> Option<Vec<Capture>> {
         vec
       })
     }),
-    Err(e) => panic!("{}", e.to_string()),
+    Err(_) => None, // Regex should always compile since it's a constant string
   }
 }
 
-fn replace(rp: String, c: Capture, args: crate::Args) -> Result<String, ConfigPostProcessError> {
+fn replace(rp: String, c: Capture, args: crate::Args) -> Result<String, ExtrapolationError> {
   tracing::info!("replacing: {}, capture: {:?}", rp, c);
   match get_replacement(c.cap.clone(), args.clone()) {
     Ok(s) => Ok(rp.split(&c.cap).collect::<Vec<&str>>().join(&s)),
@@ -103,11 +145,11 @@ fn replace(rp: String, c: Capture, args: crate::Args) -> Result<String, ConfigPo
   }
 }
 
-fn get_replacement(s: String, args: crate::Args) -> Result<String, ConfigPostProcessError> {
+fn get_replacement(s: String, args: crate::Args) -> Result<String, ExtrapolationError> {
   match s.as_str() {
     "%current_directory%" => match std::env::current_dir() {
       Ok(d) => Ok(d.to_string_lossy().to_string()),
-      Err(e) => Err(ConfigPostProcessError::UnknownError(e.to_string())),
+      Err(e) => Err(ExtrapolationError::UnknownError(e.to_string())),
     },
     "%current_directory_short%" => {
       let cdir = std::env::current_dir()
@@ -138,6 +180,6 @@ fn get_replacement(s: String, args: crate::Args) -> Result<String, ConfigPostPro
         Err(e) => Err(e),
       },
     },
-    _ => Err(ConfigPostProcessError::InvalidReplacement(s.clone())),
+    _ => Err(ExtrapolationError::InvalidReplacement(s.clone())),
   }
 }

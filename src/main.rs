@@ -1,8 +1,21 @@
+//! # muxrs - Main Entry Point
+//!
+//! This is the main entry point for muxrs, a tmux session manager written in Rust.
+//! It handles command-line argument parsing, configuration loading, and tmux session creation.
+//!
+//! ## Usage Flow
+//!
+//! 1. Parse command-line arguments via `Args` struct
+//! 2. Load configuration from muxrs.json (from git root, specified path, or XDG config)
+//! 3. Create tmux session with configured windows and panes
+//! 4. Execute startup commands in each pane
+//! 5. Optionally attach to the created session
+
 use clap::Parser;
 pub mod config;
 pub mod tmux;
 
-use config::utils::path_string;
+use config::utils::resolve_absolute_path;
 
 pub const ABOUT: &str = r#"
 muxrs quickly launches and configures complex, reproducible tmux development environments.
@@ -15,42 +28,73 @@ with custom windows, panes, directories, and startup commands, much like tmuxina
 // the current working directory for a git repo.
 // If "git" or "path" is specified and "config" is ALSO specified it will determine the working path from
 // the "path" arg, maybe finding the base git directory if "git" is also specified but use the config from the "config" arg
+/// Command-line arguments for muxrs.
+///
+/// These arguments control how muxrs finds and uses the configuration file,
+/// whether to use git mode, and what actions to perform.
 #[derive(Parser, Clone)]
 #[command(next_line_help = true)]
 #[command(version, about, long_about = ABOUT)]
 pub struct Args {
-  /// The path to the configuration file (muxrs.json)
+  /// Path to a specific configuration file (muxrs.json).
+  ///
+  /// If specified, this file will be used directly instead of searching
+  /// for one in the git root or current directory.
   #[arg(short, long)]
-  config: Option<String>,
-  /// Go to the root of the git repository for the config file
+  pub config: Option<String>,
+
+  /// Disable git mode (default: git mode is enabled).
+  ///
+  /// When git mode is enabled (default), muxrs will look for the git
+  /// repository root to find the muxrs.json config file.
+  /// Use this flag to disable git integration.
   // TODO: change this flag so that git is assumed by default
   #[arg(short = 'g', long)]
-  no_git: bool,
-  /// Turn debugging information on
+  pub no_git: bool,
+
+  /// Enable debug logging (shows INFO-level messages).
   #[arg(short, long)]
-  debug: bool,
-  /// Turn off falling back to the default config located in the XDG_CONFIG_HOME directory
+  pub debug: bool,
+
+  /// Disable fallback to the default config in XDG_CONFIG_HOME.
+  ///
+  /// By default, if no config file is found, muxrs will fall back
+  /// to `~/.config/muxrs/muxrs.json`. Use this flag to disable that behavior.
   #[arg(short = 'f', long)]
-  no_fallback: bool,
-  /// Attach to the tmux session after it is created
+  pub no_fallback: bool,
+
+  /// Don't attach to the tmux session after creation.
   #[arg(short = 'a', long)]
-  no_attach: bool,
-  /// Check the config file for validity instead of creating the session
+  pub no_attach: bool,
+
+  /// Verify config file validity without creating a session.
+  ///
+  /// Parses and validates the configuration file, then exits.
+  /// Useful for testing config files before using them.
   #[arg(short, long)]
-  verify: bool,
-  /// Populate the config file with default values
+  pub verify: bool,
+
+  /// Populate a config file with default values.
+  ///
+  /// Creates a new muxrs.json at the specified path with default values.
+  /// Must be used with `--config` to specify the output path.
   #[arg(short, long)]
-  populate: bool,
-  /// The path to the working directory
+  pub populate: bool,
+
+  /// Working directory path.
+  ///
+  /// Specifies the directory to use for config file resolution.
+  /// Can be relative or absolute. If git mode is enabled,
+  /// muxrs will look for the git root starting from this path.
   #[arg(value_name = "PATH")]
-  path: Option<String>,
+  pub path: Option<String>,
 }
 
 fn main() {
   let args = {
     let mut a = Args::parse();
     if a.path.is_some() {
-      a.path = path_string(a.path.as_ref().unwrap().as_str()).into();
+      a.path = resolve_absolute_path(a.path.as_ref().unwrap().as_str()).into();
     }
     a
   };

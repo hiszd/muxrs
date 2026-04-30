@@ -3,14 +3,22 @@ use serde::{
   Serialize,
 };
 
+/// Represents the complete muxrs configuration loaded from muxrs.json.
+///
+/// This is the root configuration structure that defines a tmux session
+/// with its windows and panes.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct ConfigSchema {
+  /// The tmux session configuration (name and default starting directory)
   pub session: SessionSchema,
+  /// List of windows to create in the tmux session.
+  /// Defaults to an empty vec if not specified.
   #[serde(default)]
   pub windows: Vec<WindowSchema>,
 }
 
 impl ConfigSchema {
+  /// Creates a new ConfigSchema with the given session and windows.
   #[allow(dead_code)]
   pub fn new(session: SessionSchema, windows: Vec<WindowSchema>) -> ConfigSchema {
     ConfigSchema { session, windows }
@@ -45,24 +53,36 @@ impl Default for ConfigSchema {
   }
 }
 
+/// Defines a tmux session with a name and optional default starting directory.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct SessionSchema {
+  /// Name of the tmux session. Can use variables like `%selected_directory_short%`.
   pub name: String,
+  /// Default starting directory for windows. Windows can override this.
   pub starting_dir: Option<String>,
 }
 
+/// Defines a window within a tmux session.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct WindowSchema {
+  /// Name of the window (displayed in tmux status bar).
   pub name: String,
+  /// Starting directory for this window. If None, uses session's starting_dir.
   pub starting_dir: Option<String>,
+  /// If true, this window will be selected/activated after session creation.
   pub set_active: Option<bool>,
+  /// List of panes to create in this window. Each pane can run a command.
+  /// Defaults to None (single pane with no command).
   #[serde(default)]
   pub panes: Option<Vec<PaneSchema>>,
 }
 
 // TODO: Add support for starting_dir on each pane
+/// Defines a pane within a window.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct PaneSchema {
+  /// Command to execute in this pane (e.g., "nvim", "top", "htop").
   pub command: Option<String>,
+  /// If true, split vertically; if false or None, split horizontally.
   pub is_vertical_split: Option<bool>, // dictates split direction [9]
 }

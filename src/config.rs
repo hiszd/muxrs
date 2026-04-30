@@ -1,3 +1,27 @@
+//! # Configuration Module
+//!
+//! This module handles all configuration-related functionality for muxrs.
+//! It is responsible for:
+//!
+//! - Parsing command-line arguments into internal configuration types
+//! - Resolving the correct config file path based on git status and user preferences
+//! - Loading and deserializing the muxrs.json configuration file
+//! - Processing variable extrapolation (e.g., `%current_directory%`)
+//!
+//! ## Config Resolution Strategy
+//!
+//! The config file is resolved in the following order:
+//! 1. Path specified by `--config` flag
+//! 2. `[git_root]/muxrs.json` (if git mode is enabled)
+//! 3. `[specified_path]/muxrs.json` (if path is provided)
+//! 4. `~/.config/muxrs/muxrs.json` (fallback, unless `--no-fallback` is set)
+//!
+//! ## Internal Types
+//!
+//! - `ArgumentConf`: Internal representation of command-line arguments
+//! - `PathConf`: Path configuration (with/without git, with/without path)
+//! - `ConfigConf`: Config file configuration (specified, or needs resolution)
+
 pub mod postprocess;
 pub mod schema;
 pub mod utils;
@@ -6,60 +30,88 @@ use utils::{
   append_path,
   exists_file,
   git_path,
-  path_string,
   read_file,
+  resolve_absolute_path,
   write_file,
 };
 
 #[allow(dead_code)]
 #[derive(thiserror::Error, Debug)]
+/// Errors that can occur when loading or processing configuration.
 pub enum ConfigError {
+  /// The configuration file is invalid (e.g., malformed JSON).
   #[error("Invalid config: {0}")]
   InvalidConfig(String),
+  /// No configuration file could be found at the resolved path.
   #[error("Config file not found")]
   ConfigNotFound,
+  /// The specified git repository was not found.
   #[error("Repository not found: {0}")]
   RepoNotFound(String),
+  /// The user's home directory could not be determined (for fallback config).
   #[error("Users home directory not found")]
   HomeDirNotFound,
+  /// An unknown error occurred during configuration loading.
   #[error("Unknown Error: {0}")]
   UnknownError(String),
+  /// Variable extrapolation failed (invalid variables or processing error).
+  #[error("Config extrapolation failed: {0}")]
+  ExtrapolationFailed(String),
 }
 
+/// Internal representation of path configuration.
+///
+/// "W" = With, "WO" = Without (referring to git or path).
 #[derive(Debug, Clone)]
 pub enum PathConf {
-  GitWPath(String),
-  GitWOPath,
-  NoGitWPath(String),
-  NoGitWOPath,
+  /// Git mode with a specified path (git root will be used).
+  GitWithPath(String),
+  /// Git mode without a specified path (current directory will be used).
+  GitWithoutPath,
+  /// No git mode with a specified path.
+  NoGitWithPath(String),
+  /// No git mode without a specified path.
+  NoGitWithoutPath,
 }
 
+/// Internal representation of config file configuration.
+///
+/// "W" = With, "WO" = Without (referring to git or path).
 #[derive(Debug, Clone)]
 pub enum ConfigConf {
+  /// A config file was explicitly specified via `--config` flag.
   Config(String),
-  NoConfigWPath(String, bool),
-  NoConfigWOPath(bool),
+  /// No config specified, but a path was given (with git mode flag).
+  NoConfigWithPath(String, bool),
+  /// No config specified and no path given (uses git mode flag).
+  NoConfigWithoutPath(bool),
 }
 
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
+/// Internal representation of command-line arguments after parsing.
+///
+/// This struct combines the path configuration and config file configuration
+/// into a single structure for easier processing.
 pub struct ArgumentConf {
+  /// Path configuration (with/without git, with/without path)
   path: PathConf,
+  /// Config file configuration (specified, or needs resolution)
   config: ConfigConf,
 }
 
 impl ArgumentConf {
   pub fn new(args: crate::Args) -> Self {
     let path = match (!args.no_git, args.path.clone(), args.config.clone()) {
-      (true, Some(p), _) => PathConf::GitWPath(p),
-      (true, None, _) => PathConf::GitWOPath,
-      (false, Some(p), _) => PathConf::NoGitWPath(p),
-      (false, None, _) => PathConf::NoGitWOPath,
+      (true, Some(p), _) => PathConf::GitWithPath(p),
+      (true, None, _) => PathConf::GitWithoutPath,
+      (false, Some(p), _) => PathConf::NoGitWithPath(p),
+      (false, None, _) => PathConf::NoGitWithoutPath,
     };
     let config = match (!args.no_git, args.path, args.config) {
       (_, _, Some(c)) => ConfigConf::Config(c),
-      (g, Some(p), None) => ConfigConf::NoConfigWPath(p, g),
-      (g, None, None) => ConfigConf::NoConfigWOPath(g),
+      (g, Some(p), None) => ConfigConf::NoConfigWithPath(p, g),
+      (g, None, None) => ConfigConf::NoConfigWithoutPath(g),
     };
     Self { path, config }
   }
@@ -74,7 +126,7 @@ pub fn get_config_path(args: crate::Args) -> Result<String, ConfigError> {
       tracing::info!("Using specified config file: {}", c);
       Ok(c)
     }
-    ConfigConf::NoConfigWPath(p, g) => {
+    ConfigConf::NoConfigWithPath(p, g) => {
       if g {
         match git_path(&p) {
           Ok(g) => {
@@ -91,8 +143,8 @@ pub fn get_config_path(args: crate::Args) -> Result<String, ConfigError> {
         Ok(append_path(&p, "muxrs.json"))
       }
     }
-    ConfigConf::NoConfigWOPath(g) => {
-      let p = path_string(".");
+    ConfigConf::NoConfigWithoutPath(g) => {
+      let p = resolve_absolute_path(".");
       if g {
         match git_path(&p) {
           Ok(g) => {
@@ -132,10 +184,11 @@ pub fn get_config(args: crate::Args) -> Result<schema::ConfigSchema, ConfigError
   match exists_file(&path) {
     true => {
       println!("Using config file: {}", path);
-      Ok(postprocess::extrapolate(
-        serde_json::from_str::<schema::ConfigSchema>(&read_file(&path).unwrap()).unwrap(),
-        args.clone(),
-      ))
+      let config_str = read_file(&path).map_err(|e| ConfigError::UnknownError(e.to_string()))?;
+      let config_json = serde_json::from_str::<schema::ConfigSchema>(&config_str)
+        .map_err(|e| ConfigError::InvalidConfig(e.to_string()))?;
+      postprocess::extrapolate(config_json, args.clone())
+        .map_err(|e| ConfigError::ExtrapolationFailed(e.to_string()))
     }
     false => {
       if !args.no_fallback {
@@ -145,11 +198,12 @@ pub fn get_config(args: crate::Args) -> Result<schema::ConfigSchema, ConfigError
         );
         if exists_file(&backup_path) {
           println!("Using config file: {}", &backup_path);
-          return Ok(postprocess::extrapolate(
-            serde_json::from_str::<schema::ConfigSchema>(&read_file(&backup_path).unwrap())
-              .unwrap(),
-            args.clone(),
-          ));
+          let config_str =
+            read_file(&backup_path).map_err(|e| ConfigError::UnknownError(e.to_string()))?;
+          let config_json = serde_json::from_str::<schema::ConfigSchema>(&config_str)
+            .map_err(|e| ConfigError::InvalidConfig(e.to_string()))?;
+          return postprocess::extrapolate(config_json, args.clone())
+            .map_err(|e| ConfigError::ExtrapolationFailed(e.to_string()));
         } else {
           tracing::info!(
             "Backup config file not found. Creating a default one at: {}",
@@ -159,7 +213,8 @@ pub fn get_config(args: crate::Args) -> Result<schema::ConfigSchema, ConfigError
           let json = serde_json::to_string_pretty(&config).unwrap();
           write_file(&backup_path, json).unwrap();
           println!("Using config file: {}", &backup_path);
-          return Ok(postprocess::extrapolate(config, args.clone()));
+          return postprocess::extrapolate(config, args.clone())
+            .map_err(|e| ConfigError::ExtrapolationFailed(e.to_string()));
         }
       }
       Err(ConfigError::ConfigNotFound)
@@ -170,6 +225,7 @@ pub fn get_config(args: crate::Args) -> Result<schema::ConfigSchema, ConfigError
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::config::utils;
 
   #[test]
   pub fn bad_config_location_with_git() {
@@ -209,6 +265,82 @@ mod tests {
         _ => panic!("Expected ConfigNotFound, got {:?}", e),
       },
       Ok(_) => panic!("Expected error, got Ok"),
+    }
+  }
+
+  // Tests for utils functions
+
+  #[test]
+  pub fn test_append_path() {
+    // Test with both paths needing slash
+    assert_eq!(utils::append_path("/home/user", "muxrs.json"), "/home/user/muxrs.json");
+    // Test with trailing slash on path
+    assert_eq!(utils::append_path("/home/user/", "muxrs.json"), "/home/user/muxrs.json");
+    // Test with leading slash on addition
+    assert_eq!(utils::append_path("/home/user", "/muxrs.json"), "/home/user/muxrs.json");
+    // Test with both slashes (should remove one)
+    assert_eq!(utils::append_path("/home/user/", "/muxrs.json"), "/home/user/muxrs.json");
+  }
+
+  #[test]
+  pub fn test_resolve_absolute_path() {
+    // Test with current directory
+    let result = utils::resolve_absolute_path(".");
+    assert!(std::path::Path::new(&result).is_absolute());
+    // Test with a relative path
+    let result = utils::resolve_absolute_path("src");
+    assert!(std::path::Path::new(&result).is_absolute());
+    assert!(result.ends_with("src"));
+  }
+
+  // Tests for config serialization/deserialization
+
+  #[test]
+  pub fn test_config_serialization_roundtrip() {
+    let config = schema::ConfigSchema::default();
+    let json = serde_json::to_string_pretty(&config).unwrap();
+    let deserialized: schema::ConfigSchema = serde_json::from_str(&json).unwrap();
+    assert_eq!(config.session.name, deserialized.session.name);
+    assert_eq!(config.windows.len(), deserialized.windows.len());
+  }
+
+  // Tests for ArgumentConf
+
+  #[test]
+  pub fn test_argument_conf_git_with_path() {
+    let args = crate::Args {
+      no_git: false,
+      path: Some("/home/user/project".to_string()),
+      config: None,
+      populate: false,
+      debug: false,
+      no_fallback: false,
+      no_attach: false,
+      verify: false,
+    };
+    let conf = ArgumentConf::new(args);
+    match conf.path {
+      PathConf::GitWithPath(_) => (),
+      _ => panic!("Expected GitWithPath"),
+    }
+  }
+
+  #[test]
+  pub fn test_argument_conf_git_without_path() {
+    let args = crate::Args {
+      no_git: false,
+      path: None,
+      config: None,
+      populate: false,
+      debug: false,
+      no_fallback: false,
+      no_attach: false,
+      verify: false,
+    };
+    let conf = ArgumentConf::new(args);
+    match conf.path {
+      PathConf::GitWithoutPath => (),
+      _ => panic!("Expected GitWithoutPath"),
     }
   }
 }
