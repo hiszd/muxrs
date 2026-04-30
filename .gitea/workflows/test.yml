@@ -10,7 +10,7 @@ jobs:
       GIT_SSL_NO_VERIFY: "true"
     steps:
       - uses: actions/checkout@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: dtolnay/rust-toolchain@nightly
       - run: cargo check
 
   test:
@@ -20,7 +20,7 @@ jobs:
       GIT_SSL_NO_VERIFY: "true"
     steps:
       - uses: actions/checkout@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: dtolnay/rust-toolchain@nightly
       - run: cargo test
 
   fmt:
@@ -30,7 +30,7 @@ jobs:
       GIT_SSL_NO_VERIFY: "true"
     steps:
       - uses: actions/checkout@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: dtolnay/rust-toolchain@nightly
       - run: rustup component add rustfmt
       - run: cargo fmt --all -- --check
 
@@ -41,7 +41,7 @@ jobs:
       GIT_SSL_NO_VERIFY: "true"
     steps:
       - uses: actions/checkout@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: dtolnay/rust-toolchain@nightly
       - run: rustup component add clippy
       - run: cargo clippy -- -D warnings
 
@@ -52,5 +52,5 @@ jobs:
       GIT_SSL_NO_VERIFY: "true"
     steps:
       - uses: actions/checkout@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: dtolnay/rust-toolchain@nightly
       - run: cargo build
