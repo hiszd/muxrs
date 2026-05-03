@@ -45,6 +45,27 @@ pub enum ExtrapolationError {
   UnknownError(String),
 }
 
+/// Sanitizes a name for use as a tmux session/window identifier.
+///
+/// Tmux target format is `session:window.pane`, so special characters
+/// like `.` can cause parsing ambiguity. This function replaces
+/// problematic characters with `_`.
+///
+/// # Arguments
+/// * `name` - The raw name to sanitize
+///
+/// # Returns
+/// A sanitized name safe for tmux targets.
+fn sanitize_name(name: &str) -> String {
+  name
+    .chars()
+    .map(|c| match c {
+      '.' | '/' | '\\' | ' ' => '_', // Replace problematic chars with _
+      _ => c,
+    })
+    .collect()
+}
+
 /// Processes a configuration and replaces all variable references with actual values.
 ///
 /// # Arguments
@@ -148,7 +169,7 @@ fn replace(rp: String, c: Capture, args: crate::Args) -> Result<String, Extrapol
 fn get_replacement(s: String, args: crate::Args) -> Result<String, ExtrapolationError> {
   match s.as_str() {
     "%current_directory%" => match std::env::current_dir() {
-      Ok(d) => Ok(d.to_string_lossy().to_string()),
+      Ok(d) => Ok(sanitize_name(d.to_string_lossy().as_ref())),
       Err(e) => Err(ExtrapolationError::UnknownError(e.to_string())),
     },
     "%current_directory_short%" => {
@@ -157,26 +178,27 @@ fn get_replacement(s: String, args: crate::Args) -> Result<String, Extrapolation
         .to_string_lossy()
         .to_string();
       let v: Vec<&str> = cdir.split("/").collect();
-      Ok(v.last().unwrap().to_string())
+      Ok(sanitize_name(v.last().unwrap()))
     }
     "%selected_directory%" => match args.path {
-      Some(s) => Ok(s),
+      Some(s) => Ok(sanitize_name(&s)),
       None => match get_replacement("%current_directory%".to_string(), args) {
-        Ok(s) => Ok(s),
+        Ok(s) => Ok(s), // Already sanitized from recursive call
         Err(e) => Err(e),
       },
     },
     "%selected_directory_short%" => match args.path {
       Some(s) => {
         let v: Vec<&str> = s.split("/").collect();
-        if s.ends_with("/") {
-          Ok(v.get(v.len() - 2).unwrap().to_string())
+        let raw_name = if s.ends_with("/") {
+          v.get(v.len() - 2).unwrap().to_string()
         } else {
-          Ok(v.last().unwrap().to_string())
-        }
+          v.last().unwrap().to_string()
+        };
+        Ok(sanitize_name(&raw_name))
       }
       None => match get_replacement("%current_directory_short%".to_string(), args) {
-        Ok(s) => Ok(s),
+        Ok(s) => Ok(s), // Already sanitized from recursive call
         Err(e) => Err(e),
       },
     },
