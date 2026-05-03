@@ -193,7 +193,7 @@ fn main() {
     if i == 0 {
       match session.respawn_window("0", &starting_dir) {
         Ok(_) => {
-          tracing::info!("Created new window for index {}", i);
+          tracing::info!("Respawned window for index {}", i);
         }
         Err(e) => {
           tracing::error!("{:?}", e.to_string());
@@ -202,7 +202,7 @@ fn main() {
       }
       match session.rename_window(0, &window.name) {
         Ok(_) => {
-          tracing::info!("Created new window for index {}", i);
+          tracing::info!("Renamed new window for index {}", i);
         }
         Err(e) => {
           tracing::error!("{:?}", e.to_string());

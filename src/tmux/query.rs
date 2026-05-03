@@ -127,7 +127,6 @@ pub fn list_sessions() -> Result<Vec<String>, TmuxQueryError> {
         .lines()
         .map(|s| s.to_string().replace("'", ""))
         .collect();
-      println!("{:?}", svec);
       Ok(svec)
     }
     Err(e) => Err(TmuxQueryError::UnknownError(e.to_string())),

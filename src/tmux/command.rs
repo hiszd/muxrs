@@ -187,9 +187,9 @@ pub fn new_window(
     .arg(path)
     .output()
   {
-    Ok(_) => {
-      // let strng = String::from_utf8_lossy(&output.stdout).to_string();
-      // println!("output: {}", strng);
+    Ok(output) => {
+      let strng = String::from_utf8_lossy(&output.stdout).to_string();
+      println!("output: {}", strng);
       Ok(())
     }
     Err(e) => Err(TmuxCommandError::UnknownError(e.to_string())),
