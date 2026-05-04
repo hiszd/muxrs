@@ -114,6 +114,31 @@ pub fn session_exists(name: String) -> Result<bool, TmuxQueryError> {
 }
 
 #[allow(dead_code)]
+/// Retrieves the tmux base-index option (default window index).
+///
+/// # Returns
+/// The base-index value (usually 0 or 1), defaults to 0 if not set.
+pub fn get_base_index() -> usize {
+  match Command::new("tmux")
+    .arg("show-options")
+    .arg("-g")
+    .arg("base-index")
+    .output()
+  {
+    Ok(output) => {
+      if output.status.success() {
+        let string = String::from_utf8_lossy(&output.stdout).to_string();
+        // Output format: "base-index 1"
+        if let Some(value) = string.split_whitespace().nth(1) {
+          return value.trim().parse().unwrap_or(0);
+        }
+      }
+      0 // Default if not set
+    }
+    Err(_) => 0, // Default on error
+  }
+}
+
 pub fn list_sessions() -> Result<Vec<String>, TmuxQueryError> {
   match Command::new("tmux")
     .arg("list-sessions")

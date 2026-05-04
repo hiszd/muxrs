@@ -191,18 +191,19 @@ fn main() {
         .unwrap_or(".".to_string()),
     };
     if i == 0 {
-      match session.respawn_window("0", &starting_dir) {
+      let first_window_idx = session.base_index;  // ✅ Use dynamic base index
+      match session.respawn_window(&first_window_idx.to_string(), &starting_dir) {
         Ok(_) => {
-          tracing::info!("Respawned window for index {}", i);
+          tracing::info!("Respawned window for index {}", first_window_idx);
         }
         Err(e) => {
           tracing::error!("{:?}", e.to_string());
           return;
         }
       }
-      match session.rename_window(0, &window.name) {
+      match session.rename_window(first_window_idx, &window.name) {
         Ok(_) => {
-          tracing::info!("Renamed new window for index {}", i);
+          tracing::info!("Created new window for index {}", first_window_idx);
         }
         Err(e) => {
           tracing::error!("{:?}", e.to_string());

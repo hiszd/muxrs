@@ -35,6 +35,7 @@ pub enum TmuxError {
 pub struct Session {
   name: String,
   config: SessionSchema,
+  pub base_index: usize,  // Store base-index offset (public for access from main.rs)
 }
 
 impl Session {
@@ -46,6 +47,9 @@ impl Session {
   /// # Returns
   /// A new `Session` instance, or TmuxError if creation fails.
   pub fn new(session: SessionSchema) -> Result<Session, TmuxError> {
+    // Query tmux base-index before creating session
+    let base_index = query::get_base_index();
+    
     match query::session_exists(session.name.clone()) {
       Ok(b) => match b {
         false => {
@@ -61,6 +65,7 @@ impl Session {
           Ok(Session {
             name: session.name.clone(),
             config: session,
+            base_index,  // Store it
           })
         }
         true => Err(TmuxError::CouldNotCreateSession("Session already exists".to_string())),
@@ -101,7 +106,8 @@ impl Session {
   /// * `name` - Current window name (used in target specification)
   /// * `new_name` - The new name for the window
   pub fn rename_window(&self, index: usize, name: &str) -> Result<(), TmuxError> {
-    match command::rename_window(index, &self.name, name) {
+    let actual_index = index + self.base_index;  // ✅ Adjust for base-index
+    match command::rename_window(actual_index, &self.name, name) {
       Ok(_) => Ok(()),
       Err(e) => Err(TmuxError::UnknownError(e.to_string())),
     }
