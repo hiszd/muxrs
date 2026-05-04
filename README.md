@@ -22,16 +22,6 @@ It reads `muxrs.json` from the git root or XDG config directory and creates a ne
 
 ## Installation
 
-### From Source
-
-```bash
-git clone https://github.com/hiszd/muxrs.git
-cd muxrs
-cargo build --release
-# Optionally copy to PATH
-cp target/release/muxrs ~/.local/bin/
-```
-
 ### Using Cargo
 
 ```bash
@@ -46,16 +36,16 @@ cargo install --git https://github.com/hiszd/muxrs
 
 Based on the available command-line arguments:
 
-| Flag | Short | Description |
-|------|-------|-------------|
-| `--config <PATH>` | `-c` | Path to the configuration file (muxrs.json) |
-| `--no-git` | `-g` | Disable git mode (default: git mode is enabled) |
-| `--debug` | `-d` | Enable debug logging (shows INFO-level messages) |
-| `--no-fallback` | `-f` | Disable falling back to the default config in XDG_CONFIG_HOME |
-| `--no-attach` | `-a` | Don't attach to the tmux session after it is created |
-| `--verify` | `-v` | Check the config file for validity instead of creating the session |
-| `--populate` | `-p` | Populate the config file with default values |
-| `PATH` | (positional) | The path to the working directory |
+ | Flag | Short | Description |
+ | ------ | ------- | ------------- |
+ | `--config <PATH>` | `-c` | Path to the configuration file (muxrs.json) |
+ | `--no-git` | `-g` | Disable git mode (default: git mode is enabled) |
+ | `--debug` | `-d` | Enable debug logging (shows INFO-level messages) |
+ | `--no-fallback` | `-f` | Disable falling back to the default config in XDG_CONFIG_HOME |
+ | `--no-attach` | `-a` | Don't attach to the tmux session after it is created |
+ | `--verify` | `-v` | Check the config file for validity instead of creating the session |
+ | `--populate` | `-p` | Populate the config file with default values |
+ | `PATH` | (positional) | The path to the working directory |
 
 **Note on `--no-git`:** By default, muxrs looks for the git repository root to locate the config file. Use `--no-git` to disable this behavior and use the specified path or current directory directly.
 
@@ -214,45 +204,6 @@ muxrs looks for `muxrs.json` in the following order:
 
 ---
 
-## Variable Extrapolation
-
-muxrs supports dynamic variables in config values that are processed at runtime:
-
-| Variable | Description |
-|----------|-------------|
-| `%current_directory%` | Current working directory |
-| `%current_directory_short%` | Basename of current directory |
-| `%selected_directory%` | Path from CLI argument or current directory |
-| `%selected_directory_short%` | Basename of selected directory |
-
-### Example with Variables
-
-```json
-{
-  "session": {
-    "name": "%selected_directory_short%",
-    "starting_dir": "%selected_directory%"
-  },
-  "windows": [
-    {
-      "name": "editor",
-      "starting_dir": "%selected_directory%",
-      "panes": [{ "command": "nvim" }]
-    },
-    {
-      "name": "terminal"
-    }
-  ]
-}
-```
-
-When run from `/home/user/projects/my-app`:
-
-- Session name becomes: `my-app`
-- Starting directory becomes: `/home/user/projects/my-app`
-
----
-
 ## Default Configuration
 
 When no config file is found and fallback is enabled, muxrs automatically creates and uses this default configuration:
@@ -286,6 +237,45 @@ When no config file is found and fallback is enabled, muxrs automatically create
 ```
 
 This creates a session named after your current directory with two windows: an nvim editor (set as active) and a terminal.
+
+---
+
+## Variable Extrapolation
+
+muxrs supports dynamic variables in config values that are processed at runtime:
+
+ | Variable | Description |
+ | ---------- | ------------- |
+ | `%current_directory%` | Current working directory |
+ | `%current_directory_short%` | Basename of current directory |
+ | `%selected_directory%` | Path from CLI argument or current directory |
+ | `%selected_directory_short%` | Basename of selected directory |
+
+### Example with Variables
+
+```json
+{
+  "session": {
+    "name": "%selected_directory_short%",
+    "starting_dir": "%selected_directory%"
+  },
+  "windows": [
+    {
+      "name": "editor",
+      "starting_dir": "%selected_directory%",
+      "panes": [{ "command": "nvim" }]
+    },
+    {
+      "name": "terminal"
+    }
+  ]
+}
+```
+
+When run from `/home/user/projects/my-app`:
+
+- Session name becomes: `my-app`
+- Starting directory becomes: `/home/user/projects/my-app`
 
 ---
 
