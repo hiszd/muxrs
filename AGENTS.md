@@ -1,0 +1,161 @@
+# AGENTS.md - Guidelines for AI Agents and Contributors
+
+## Code Style Guidelines
+
+### Function Size
+
+Breaking up large functions is only acceptable when:
+- The function is too large because of code duplication
+- A shared function could be created to take its place
+
+Do NOT break up functions simply to reduce line count if:
+- The function has a single, clear responsibility
+- Breaking it up would reduce readability
+- The flow would become harder to follow
+
+**Example:** The `main()` function in `src/main.rs` is long but has a single responsibility (orchestrating the tmux session creation). It should only be refactored if code duplication is identified that could be extracted into shared helper functions.
+
+---
+
+## Current Tasks (Completed / In Progress)
+
+### 1. ✅ Add Documentation - COMPLETED
+
+Added module and item documentation throughout the codebase.
+
+**Completed:**
+- `src/main.rs` - Added `//!` module doc, documented `Args` struct with comprehensive docs ✅
+- `src/config.rs` - Added `//!` module doc ✅, documented `ConfigError` ✅, documented `PathConf` and `ConfigConf` ✅, updated enum variant names ✅
+- `src/config/schema.rs` - Added `///` docs for all structs and fields ✅
+- `src/config/utils.rs` - Added `///` docs for all public functions ✅
+- `src/config/postprocess.rs` - Added `//!` module doc ✅, documented `extrapolate` function ✅
+- `src/tmux.rs` - Added `//!` module doc ✅, documented `Session` struct and methods ✅
+- `src/tmux/command.rs` - Added `//!` module doc ✅, added docs to all functions ✅
+- `src/tmux/query.rs` - Added `//!` module doc ✅, added docs to `get_windows` ✅
+
+---
+
+### 2. ✅ Improve Naming Conventions - COMPLETED
+
+**Completed changes:**
+
+| Current | Proposed | Status |
+|---------|----------|--------|
+| `GitWPath` | `GitWithPath` | ✅ Done |
+| `GitWOPath` | `GitWithoutPath` | ✅ Done |
+| `NoGitWPath` | `NoGitWithPath` | ✅ Done |
+| `NoGitWOPath` | `NoGitWithoutPath` | ✅ Done |
+| `path_string` | `resolve_absolute_path` | ✅ Done |
+| `ConfigPostProcessError` | `ExtrapolationError` | ✅ Done |
+
+**Note:** `no_git` field was kept as-is (no change to `use_git`).
+
+---
+
+### 3. ✅ Improve Error Handling - COMPLETED
+
+**Completed:**
+- ✅ Changed `panic!` in `find()` function to return `None` (error is handled)
+- ✅ Changed `extrapolate()` to return `Result<ConfigSchema, ExtrapolationError>`
+- ✅ Updated callers in `config.rs` to handle the `Result`
+- ✅ Added `ExtrapolationFailed` variant to `ConfigError`
+- ✅ Replaced `.unwrap()` on `process()` calls with `?` in `extrapolate()`
+
+---
+
+### 4. ✅ Add More Tests - COMPLETED (Partial)
+
+Improve test coverage to help contributors understand expected behavior and prevent regressions.
+
+**Completed tests added (5 new tests):**
+- ✅ `test_append_path()` - Tests `append_path` with various inputs
+- ✅ `test_resolve_absolute_path()` - Tests `resolve_absolute_path` with relative/absolute paths
+- ✅ `test_config_serialization_roundtrip()` - Tests config serialization/deserialization
+- ✅ `test_argument_conf_git_with_path()` - Tests `ArgumentConf::new()` with git + path
+- ✅ `test_argument_conf_git_without_path()` - Tests `ArgumentConf::new()` with git only
+
+**Total tests:** 8 (up from 3)
+
+**Still could do:**
+- Test `extrapolate` with each variable type (`%current_directory%`, etc.)
+- Test `Session` creation (mock tmux commands where possible)
+
+---
+
+### 5. ✅ Create CONTRIBUTING.md - COMPLETED
+
+Created `CONTRIBUTING.md` with guidelines for new contributors.
+
+**Content included:**
+- Development setup instructions
+- Running tests: `cargo test`
+- Code style guidelines
+- Pull request process
+- Commit message conventions
+
+---
+
+### 6. ✅ Sanitize Directory Names in Config Processing - COMPLETED
+
+Added `sanitize_name()` function in `src/config/postprocess.rs` to replace problematic characters (`.`, `/`, `\`, spaces) with `_` in directory names when used as session/window identifiers.
+
+**Why**: Tmux target format `session:window.pane` misparses `.` characters in session names, causing "can't find pane" errors.
+
+**Changes made:**
+- ✅ Added `sanitize_name()` function with documentation
+- ✅ Updated `get_replacement()` to call `sanitize_name()` on all directory name replacements
+- ✅ Replaces `.` with `_` (e.g., "tabscope.nvim" → "tabscope_nvim")
+
+**Files modified:**
+- `src/config/postprocess.rs` - Added function and updated `get_replacement()`
+
+---
+
+### 7. ✅ Fix Tmux Minimal Index Breaks Config - COMPLETED
+
+Fixed issue where tmux `base-index` setting (e.g., set to 1) broke config setup because the code hardcoded window index "0".
+
+**Problem**: When `base-index=1`, the first window is index 1, not 0. Hardcoded "0" references caused errors.
+
+**Changes made:**
+- ✅ Added `get_base_index()` function in `src/tmux/query.rs` to query tmux `base-index` option
+- ✅ Added `base_index` field to `Session` struct in `src/tmux.rs`
+- ✅ Updated `Session::new()` to query and store `base_index`
+- ✅ Fixed hardcoded window index "0" in `src/main.rs` to use `session.base_index`
+- ✅ Updated `Session::rename_window()` to adjust index with `base_index`
+
+**Files modified:**
+- `src/tmux/query.rs` - Added `get_base_index()` function ✅
+- `src/tmux.rs` - Updated `Session` struct and methods ✅
+- `src/main.rs` - Fixed hardcoded index references ✅
+
+**Verification**:
+- ✅ All 8 tests pass
+- ✅ Clippy passes with no warnings
+- ✅ Code formatted with `cargo fmt`
+
+---
+
+## Future Tasks (Not Immediately Implemented)
+
+### Simplifying Config Resolution
+
+**Current flow:**
+```
+Args → ArgumentConf → PathConf/ConfigConf → get_config_path → get_config
+```
+
+**Consideration:** The `ArgumentConf`, `PathConf`, and `ConfigConf` types add complexity. Consider whether this abstraction is necessary or if the logic from `get_config_path` could be moved directly into `get_config` for simplicity.
+
+**Note:** This is a future consideration and should not be implemented as part of the current work.
+
+---
+
+## Summary
+
+When working on this codebase:
+1. Always update AGENTS.md when task scope changes
+2. Add documentation before making complex changes
+3. Keep function refactoring minimal - only extract shared code to reduce duplication
+4. Run `cargo test` to verify changes don't break existing functionality
+5. Use `cargo clippy` and `cargo fmt` before committing

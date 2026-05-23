@@ -26,6 +26,8 @@ pub mod postprocess;
 pub mod schema;
 pub mod utils;
 
+use std::collections::HashSet;
+
 use utils::{
   append_path,
   exists_file,
@@ -164,6 +166,39 @@ pub fn get_config_path(args: crate::Args) -> Result<String, ConfigError> {
   }
 }
 
+/// Validates window configurations, ensuring indices are valid and unique.
+///
+/// # Arguments
+/// * `windows` - Slice of WindowSchema to validate
+///
+/// # Returns
+/// Ok(()) if valid, or ConfigError::InvalidConfig if validation fails.
+fn validate_window_indices(windows: &[schema::WindowSchema]) -> Result<(), ConfigError> {
+  let mut used_indices = HashSet::new();
+  let max_index = 1000; // Reasonable upper limit for tmux window indices
+
+  for (i, window) in windows.iter().enumerate() {
+    if let Some(idx) = window.index {
+      // Check if index exceeds reasonable limit
+      if idx > max_index {
+        return Err(ConfigError::InvalidConfig(format!(
+          "Window '{}' at position {} has index {} which exceeds maximum allowed ({})",
+          window.name, i, idx, max_index
+        )));
+      }
+
+      // Check for duplicate indices
+      if !used_indices.insert(idx) {
+        return Err(ConfigError::InvalidConfig(format!(
+          "Duplicate window index {} found at window '{}' (position {})",
+          idx, window.name, i
+        )));
+      }
+    }
+  }
+  Ok(())
+}
+
 /// Returns a `ConfigSchema` from the `muxrs.json` file at the root of the Git repo
 #[allow(dead_code)]
 pub fn get_config(args: crate::Args) -> Result<schema::ConfigSchema, ConfigError> {
@@ -180,16 +215,21 @@ pub fn get_config(args: crate::Args) -> Result<schema::ConfigSchema, ConfigError
       _ => return Err(e),
     },
   };
-  tracing::info!("Attempting to use config file: {}", path);
+    tracing::info!("Attempting to use config file: {}", path);
   match exists_file(&path) {
     true => {
-      println!("Using config file: {}", path);
-      let config_str = read_file(&path).map_err(|e| ConfigError::UnknownError(e.to_string()))?;
-      let config_json = serde_json::from_str::<schema::ConfigSchema>(&config_str)
-        .map_err(|e| ConfigError::InvalidConfig(e.to_string()))?;
-      postprocess::extrapolate(config_json, args.clone())
-        .map_err(|e| ConfigError::ExtrapolationFailed(e.to_string()))
-    }
+        println!("Using config file: {}", path);
+        let config_str = read_file(&path).map_err(|e| ConfigError::UnknownError(e.to_string()))?;
+        let config_json = serde_json::from_str::<schema::ConfigSchema>(&config_str)
+          .map_err(|e| ConfigError::InvalidConfig(e.to_string()))?;
+        let config = postprocess::extrapolate(config_json, args.clone())
+          .map_err(|e| ConfigError::ExtrapolationFailed(e.to_string()))?;
+        
+        // ✅ Validate window indices
+        validate_window_indices(&config.windows)?;
+        
+        Ok(config)
+      }
     false => {
       if !args.no_fallback {
         tracing::info!(
@@ -213,8 +253,11 @@ pub fn get_config(args: crate::Args) -> Result<schema::ConfigSchema, ConfigError
           let json = serde_json::to_string_pretty(&config).unwrap();
           write_file(&backup_path, json).unwrap();
           println!("Using config file: {}", &backup_path);
-          return postprocess::extrapolate(config, args.clone())
-            .map_err(|e| ConfigError::ExtrapolationFailed(e.to_string()));
+          let config = postprocess::extrapolate(config, args.clone()))
+            .map_err(|e| ConfigError::ExtrapolationFailed(e.to_string()))?;
+          // ✅ Validate window indices
+          validate_window_indices(&config.windows)?;
+          return Ok(config);
         }
       }
       Err(ConfigError::ConfigNotFound)

@@ -32,23 +32,25 @@ impl Default for ConfigSchema {
         name: "%selected_directory_short%".to_string(),
         starting_dir: Some("%selected_directory%".to_string()),
       },
-      windows: vec![
-        WindowSchema {
-          name: "nvim".to_string(),
-          starting_dir: None,
-          set_active: Some(true),
-          panes: Some(vec![PaneSchema {
-            command: Some("nvim".to_string()),
-            is_vertical_split: None,
-          }]),
-        },
-        WindowSchema {
-          name: "terminal".to_string(),
-          starting_dir: None,
-          set_active: None,
-          panes: None,
-        },
-      ],
+        windows: vec![
+          WindowSchema {
+            name: "nvim".to_string(),
+            starting_dir: None,
+            set_active: Some(true),
+            index: None,  // ✅ Auto-assign (will be 0 or base_index)
+            panes: Some(vec![PaneSchema {
+              command: Some("nvim".to_string()),
+              is_vertical_split: None,
+            }]),
+          },
+          WindowSchema {
+            name: "terminal".to_string(),
+            starting_dir: None,
+            set_active: None,
+            index: None,  // ✅ Auto-assign (will be 1 or base_index+1)
+            panes: None,
+          },
+        ],
     }
   }
 }
@@ -71,6 +73,9 @@ pub struct WindowSchema {
   pub starting_dir: Option<String>,
   /// If true, this window will be selected/activated after session creation.
   pub set_active: Option<bool>,
+  /// Custom tmux window index (optional). Must be unique across all windows.
+  /// Reasonable value < 1000. If None, auto-assigns based on position + base_index.
+  pub index: Option<usize>,
   /// List of panes to create in this window. Each pane can run a command.
   /// Defaults to None (single pane with no command).
   #[serde(default)]

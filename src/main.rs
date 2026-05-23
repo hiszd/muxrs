@@ -190,12 +190,43 @@ fn main() {
         .clone()
         .unwrap_or(".".to_string()),
     };
+    
+    // Use specified index or fall back to loop index + base_index
+    let window_idx = window.index.unwrap_or(i + session.base_index);
+    
     if i == 0 {
-      let first_window_idx = session.base_index;  // ✅ Use dynamic base index
-      match session.respawn_window(&first_window_idx.to_string(), &starting_dir) {
+      match session.respawn_window(&window_idx.to_string(), &starting_dir) {
         Ok(_) => {
-          tracing::info!("Respawned window for index {}", first_window_idx);
+          tracing::info!("Respawned window for index {}", window_idx);
         }
+        Err(e) => {
+          tracing::error!("{:#?}", e.to_string());
+          return;
+        }
+      }
+      match session.rename_window(window_idx, &window.name) {
+        Ok(_) => {
+          tracing::info!("Created new window for index {}", window_idx);
+        }
+        Err(e) => {
+          tracing::error!("{:#?}", e.to_string());
+          return;
+        }
+      }
+    } else {
+      // NOTE: New window starts at the "starting_dir" provided in the window config.
+      // If no "starting_dir" is provided, the session's "starting_dir" is used
+      // Pass the window_idx to new_window
+      match session.new_window_with_index(window, window_idx) {
+        Ok(_) => {
+          tracing::info!("Created new window for index {}", window_idx);
+        }
+        Err(e) => {
+          tracing::error!("{:#?}", e.to_string());
+          return;
+        }
+      }
+    }
         Err(e) => {
           tracing::error!("{:?}", e.to_string());
           return;
