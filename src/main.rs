@@ -143,7 +143,7 @@ fn main() {
   }
 
   // NOTE: Step 1: Get the config
-  let config = match config::get_config(args.clone()) {
+  let mut config = match config::get_config(args.clone()) {
     Ok(c) => c,
     Err(e) => {
       tracing::error!("{:?}", e.to_string());
@@ -178,6 +178,12 @@ fn main() {
     },
   };
 
+  // Resolve all window indices (assign concrete indices where None, avoid collisions)
+  if let Err(e) = config::resolve_window_indices(&mut config.windows, session.base_index) {
+    tracing::error!("{:?}", e.to_string());
+    return;
+  }
+
   let mut active_windows = Vec::new();
 
   // NOTE: Step 4: Configure each window and pane
@@ -190,10 +196,16 @@ fn main() {
         .clone()
         .unwrap_or(".".to_string()),
     };
-    
-    // Use specified index or fall back to loop index + base_index
-    let window_idx = window.index.unwrap_or(i + session.base_index);
-    
+
+    // First window uses the initial session window at base_index; others use resolved index
+    let window_idx = if i == 0 {
+      session.base_index
+    } else {
+      window
+        .index
+        .expect("index should have been resolved by resolve_window_indices")
+    };
+
     if i == 0 {
       match session.respawn_window(&window_idx.to_string(), &starting_dir) {
         Ok(_) => {
@@ -223,33 +235,6 @@ fn main() {
         }
         Err(e) => {
           tracing::error!("{:#?}", e.to_string());
-          return;
-        }
-      }
-    }
-        Err(e) => {
-          tracing::error!("{:?}", e.to_string());
-          return;
-        }
-      }
-      match session.rename_window(first_window_idx, &window.name) {
-        Ok(_) => {
-          tracing::info!("Created new window for index {}", first_window_idx);
-        }
-        Err(e) => {
-          tracing::error!("{:?}", e.to_string());
-          return;
-        }
-      }
-    } else {
-      // NOTE: New window starts at the "starting_dir" provided in the window config.
-      // If no "starting_dir" is provided, the session's "starting_dir" is used
-      match session.new_window(window) {
-        Ok(_) => {
-          tracing::info!("Created new window for index {}", i);
-        }
-        Err(e) => {
-          tracing::error!("{:?}", e.to_string());
           return;
         }
       }
@@ -334,6 +319,7 @@ mod tests {
         name: "nvim".to_string(),
         starting_dir: Some("/etc/nothing".to_string()),
         set_active: None,
+        index: None,
         panes: Some(vec![PaneSchema {
           command: Some("nvim".to_string()),
           is_vertical_split: None,

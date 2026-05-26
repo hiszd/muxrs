@@ -196,6 +196,42 @@ pub fn new_window(
   }
 }
 
+/// Creates a new window in a tmux session at a specific index.
+///
+/// # Arguments
+/// * `session` - The session schema
+/// * `window` - The window schema containing name and starting directory
+/// * `index` - The window index to create at
+// tmux new-window -t {session}:{index} -n {window_name}
+#[allow(dead_code)]
+pub fn new_window_with_index(
+  session: &crate::config::schema::SessionSchema,
+  window: &crate::config::schema::WindowSchema,
+  index: usize,
+) -> Result<(), TmuxCommandError> {
+  let path = match window.starting_dir.clone() {
+    Some(p) => p,
+    None => session.starting_dir.clone().unwrap_or(".".to_string()),
+  };
+  match Command::new("tmux")
+    .arg("new-window")
+    .arg("-t")
+    .arg(format!("{}:{}", session.name, index))
+    .arg("-n")
+    .arg(window.name.clone())
+    .arg("-c")
+    .arg(path)
+    .output()
+  {
+    Ok(output) => {
+      let strng = String::from_utf8_lossy(&output.stdout).to_string();
+      println!("output: {}", strng);
+      Ok(())
+    }
+    Err(e) => Err(TmuxCommandError::UnknownError(e.to_string())),
+  }
+}
+
 /// Renames a window in a tmux session.
 ///
 /// # Arguments

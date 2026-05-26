@@ -35,7 +35,7 @@ pub enum TmuxError {
 pub struct Session {
   name: String,
   config: SessionSchema,
-  pub base_index: usize,  // Store base-index offset (public for access from main.rs)
+  pub base_index: usize, // Store base-index offset (public for access from main.rs)
 }
 
 impl Session {
@@ -49,7 +49,7 @@ impl Session {
   pub fn new(session: SessionSchema) -> Result<Session, TmuxError> {
     // Query tmux base-index before creating session
     let base_index = query::get_base_index();
-    
+
     match query::session_exists(session.name.clone()) {
       Ok(b) => match b {
         false => {
@@ -65,7 +65,7 @@ impl Session {
           Ok(Session {
             name: session.name.clone(),
             config: session,
-            base_index,  // Store it
+            base_index, // Store it
           })
         }
         true => Err(TmuxError::CouldNotCreateSession("Session already exists".to_string())),
@@ -106,7 +106,7 @@ impl Session {
   /// * `name` - Current window name (used in target specification)
   /// * `new_name` - The new name for the window
   pub fn rename_window(&self, index: usize, name: &str) -> Result<(), TmuxError> {
-    let actual_index = index + self.base_index;  // ✅ Adjust for base-index
+    let actual_index = index + self.base_index; // ✅ Adjust for base-index
     match command::rename_window(actual_index, &self.name, name) {
       Ok(_) => Ok(()),
       Err(e) => Err(TmuxError::UnknownError(e.to_string())),
@@ -131,6 +131,22 @@ impl Session {
   /// * `config` - The window schema containing name and starting directory
   pub fn new_window(&self, config: &WindowSchema) -> Result<(), TmuxError> {
     match command::new_window(&self.config, config) {
+      Ok(_) => Ok(()),
+      Err(e) => Err(TmuxError::UnknownError(e.to_string())),
+    }
+  }
+
+  /// Creates a new window at a specific index in the tmux session.
+  ///
+  /// # Arguments
+  /// * `config` - The window schema containing name and starting directory
+  /// * `index` - The window index to create at
+  pub fn new_window_with_index(
+    &self,
+    config: &WindowSchema,
+    index: usize,
+  ) -> Result<(), TmuxError> {
+    match command::new_window_with_index(&self.config, config, index) {
       Ok(_) => Ok(()),
       Err(e) => Err(TmuxError::UnknownError(e.to_string())),
     }

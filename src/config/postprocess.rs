@@ -104,6 +104,7 @@ pub fn extrapolate(
                 .transpose()?
             },
             set_active: w.set_active,
+            index: w.index,
             panes: w.panes.clone(),
           })
         })
@@ -139,21 +140,29 @@ fn find(s: String) -> Option<Vec<Capture>> {
   // capture them for replacement
   tracing::info!("finding: {:?}", s);
   match Regex::new(r"(%[^%]+%)") {
-    Ok(re) => re.captures(&s).map(|c| {
-      c.iter().enumerate().fold(Vec::new(), |acc, (i, m)| {
-        if i == 0 {
-          return acc;
-        }
-        let mut vec = acc.clone();
-        let n = m.unwrap();
-        vec.push(Capture {
-          cap: n.as_str().to_string(),
-          start: n.start(),
-          end: n.end(),
-        });
-        vec
-      })
-    }),
+    Ok(re) => {
+      let results: Vec<Capture> = re
+        .captures_iter(&s)
+        .flat_map(|c| {
+          c.iter()
+            .enumerate()
+            .skip(1) // skip index 0 (the full match)
+            .filter_map(|(_, m)| {
+              m.map(|n| Capture {
+                cap: n.as_str().to_string(),
+                start: n.start(),
+                end: n.end(),
+              })
+            })
+            .collect::<Vec<_>>()
+        })
+        .collect();
+      if results.is_empty() {
+        None
+      } else {
+        Some(results)
+      }
+    }
     Err(_) => None, // Regex should always compile since it's a constant string
   }
 }

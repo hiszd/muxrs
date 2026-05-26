@@ -32,25 +32,25 @@ impl Default for ConfigSchema {
         name: "%selected_directory_short%".to_string(),
         starting_dir: Some("%selected_directory%".to_string()),
       },
-        windows: vec![
-          WindowSchema {
-            name: "nvim".to_string(),
-            starting_dir: None,
-            set_active: Some(true),
-            index: None,  // ✅ Auto-assign (will be 0 or base_index)
-            panes: Some(vec![PaneSchema {
-              command: Some("nvim".to_string()),
-              is_vertical_split: None,
-            }]),
-          },
-          WindowSchema {
-            name: "terminal".to_string(),
-            starting_dir: None,
-            set_active: None,
-            index: None,  // ✅ Auto-assign (will be 1 or base_index+1)
-            panes: None,
-          },
-        ],
+      windows: vec![
+        WindowSchema {
+          name: "nvim".to_string(),
+          starting_dir: None,
+          set_active: Some(true),
+          index: None, // ✅ Auto-assign (will be 0 or base_index)
+          panes: Some(vec![PaneSchema {
+            command: Some("nvim".to_string()),
+            is_vertical_split: None,
+          }]),
+        },
+        WindowSchema {
+          name: "terminal".to_string(),
+          starting_dir: None,
+          set_active: None,
+          index: None, // ✅ Auto-assign (will be 1 or base_index+1)
+          panes: None,
+        },
+      ],
     }
   }
 }

@@ -199,6 +199,59 @@ fn validate_window_indices(windows: &[schema::WindowSchema]) -> Result<(), Confi
   Ok(())
 }
 
+/// Resolves window indices, assigning concrete indices to windows where `index` is `None`.
+///
+/// Windows with explicit indices keep them. Windows without an index get the next
+/// available index starting from `base_index`, skipping any indices already claimed
+/// by windows with explicit indices. This prevents index collisions at runtime.
+///
+/// # Arguments
+/// * `windows` - Mutable slice of WindowSchema to resolve indices on
+/// * `base_index` - The tmux base-index offset (e.g. 0 or 1)
+///
+/// # Returns
+/// Ok(()) on success, or ConfigError if explicit indices are invalid.
+pub fn resolve_window_indices(
+  windows: &mut [schema::WindowSchema],
+  base_index: usize,
+) -> Result<(), ConfigError> {
+  let max_index = 1000;
+  let mut reserved = HashSet::new();
+
+  // First pass: validate and collect explicit indices
+  for window in windows.iter() {
+    if let Some(idx) = window.index {
+      if idx > max_index {
+        return Err(ConfigError::InvalidConfig(format!(
+          "Window '{}' has index {} which exceeds maximum allowed ({})",
+          window.name, idx, max_index
+        )));
+      }
+      if !reserved.insert(idx) {
+        return Err(ConfigError::InvalidConfig(format!(
+          "Duplicate window index {} found for window '{}'",
+          idx, window.name
+        )));
+      }
+    }
+  }
+
+  // Second pass: assign indices to windows without one
+  let mut next_candidate = base_index;
+  for window in windows.iter_mut() {
+    if window.index.is_none() {
+      while reserved.contains(&next_candidate) {
+        next_candidate += 1;
+      }
+      window.index = Some(next_candidate);
+      reserved.insert(next_candidate);
+      next_candidate += 1;
+    }
+  }
+
+  Ok(())
+}
+
 /// Returns a `ConfigSchema` from the `muxrs.json` file at the root of the Git repo
 #[allow(dead_code)]
 pub fn get_config(args: crate::Args) -> Result<schema::ConfigSchema, ConfigError> {
@@ -215,21 +268,21 @@ pub fn get_config(args: crate::Args) -> Result<schema::ConfigSchema, ConfigError
       _ => return Err(e),
     },
   };
-    tracing::info!("Attempting to use config file: {}", path);
+  tracing::info!("Attempting to use config file: {}", path);
   match exists_file(&path) {
     true => {
-        println!("Using config file: {}", path);
-        let config_str = read_file(&path).map_err(|e| ConfigError::UnknownError(e.to_string()))?;
-        let config_json = serde_json::from_str::<schema::ConfigSchema>(&config_str)
-          .map_err(|e| ConfigError::InvalidConfig(e.to_string()))?;
-        let config = postprocess::extrapolate(config_json, args.clone())
-          .map_err(|e| ConfigError::ExtrapolationFailed(e.to_string()))?;
-        
-        // ✅ Validate window indices
-        validate_window_indices(&config.windows)?;
-        
-        Ok(config)
-      }
+      println!("Using config file: {}", path);
+      let config_str = read_file(&path).map_err(|e| ConfigError::UnknownError(e.to_string()))?;
+      let config_json = serde_json::from_str::<schema::ConfigSchema>(&config_str)
+        .map_err(|e| ConfigError::InvalidConfig(e.to_string()))?;
+      let config = postprocess::extrapolate(config_json, args.clone())
+        .map_err(|e| ConfigError::ExtrapolationFailed(e.to_string()))?;
+
+      // ✅ Validate window indices
+      validate_window_indices(&config.windows)?;
+
+      Ok(config)
+    }
     false => {
       if !args.no_fallback {
         tracing::info!(
@@ -242,8 +295,11 @@ pub fn get_config(args: crate::Args) -> Result<schema::ConfigSchema, ConfigError
             read_file(&backup_path).map_err(|e| ConfigError::UnknownError(e.to_string()))?;
           let config_json = serde_json::from_str::<schema::ConfigSchema>(&config_str)
             .map_err(|e| ConfigError::InvalidConfig(e.to_string()))?;
-          return postprocess::extrapolate(config_json, args.clone())
-            .map_err(|e| ConfigError::ExtrapolationFailed(e.to_string()));
+          let config = postprocess::extrapolate(config_json, args.clone())
+            .map_err(|e| ConfigError::ExtrapolationFailed(e.to_string()))?;
+          // ✅ Validate window indices
+          validate_window_indices(&config.windows)?;
+          return Ok(config);
         } else {
           tracing::info!(
             "Backup config file not found. Creating a default one at: {}",
@@ -253,7 +309,7 @@ pub fn get_config(args: crate::Args) -> Result<schema::ConfigSchema, ConfigError
           let json = serde_json::to_string_pretty(&config).unwrap();
           write_file(&backup_path, json).unwrap();
           println!("Using config file: {}", &backup_path);
-          let config = postprocess::extrapolate(config, args.clone()))
+          let config = postprocess::extrapolate(config, args.clone())
             .map_err(|e| ConfigError::ExtrapolationFailed(e.to_string()))?;
           // ✅ Validate window indices
           validate_window_indices(&config.windows)?;
