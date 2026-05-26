@@ -80,7 +80,7 @@ pub fn extrapolate(
 ) -> Result<ConfigSchema, ExtrapolationError> {
   Ok(ConfigSchema {
     session: SessionSchema {
-      name: process(config.session.name.clone(), args.clone())?,
+      name: sanitize_name(&process(config.session.name.clone(), args.clone())?),
       starting_dir: {
         config
           .session
@@ -96,7 +96,7 @@ pub fn extrapolate(
         .iter()
         .map(|w| {
           Ok(WindowSchema {
-            name: process(w.name.clone(), args.clone())?,
+            name: sanitize_name(&process(w.name.clone(), args.clone())?),
             starting_dir: {
               w.starting_dir
                 .as_ref()
@@ -178,7 +178,7 @@ fn replace(rp: String, c: Capture, args: crate::Args) -> Result<String, Extrapol
 fn get_replacement(s: String, args: crate::Args) -> Result<String, ExtrapolationError> {
   match s.as_str() {
     "%current_directory%" => match std::env::current_dir() {
-      Ok(d) => Ok(sanitize_name(d.to_string_lossy().as_ref())),
+      Ok(d) => Ok(d.to_string_lossy().to_string()),
       Err(e) => Err(ExtrapolationError::UnknownError(e.to_string())),
     },
     "%current_directory_short%" => {
@@ -187,12 +187,12 @@ fn get_replacement(s: String, args: crate::Args) -> Result<String, Extrapolation
         .to_string_lossy()
         .to_string();
       let v: Vec<&str> = cdir.split("/").collect();
-      Ok(sanitize_name(v.last().unwrap()))
+      Ok(v.last().unwrap().to_string())
     }
     "%selected_directory%" => match args.path {
-      Some(s) => Ok(sanitize_name(&s)),
+      Some(s) => Ok(s),
       None => match get_replacement("%current_directory%".to_string(), args) {
-        Ok(s) => Ok(s), // Already sanitized from recursive call
+        Ok(s) => Ok(s),
         Err(e) => Err(e),
       },
     },
@@ -204,10 +204,10 @@ fn get_replacement(s: String, args: crate::Args) -> Result<String, Extrapolation
         } else {
           v.last().unwrap().to_string()
         };
-        Ok(sanitize_name(&raw_name))
+        Ok(raw_name)
       }
       None => match get_replacement("%current_directory_short%".to_string(), args) {
-        Ok(s) => Ok(s), // Already sanitized from recursive call
+        Ok(s) => Ok(s),
         Err(e) => Err(e),
       },
     },
