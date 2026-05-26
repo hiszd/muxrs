@@ -15,7 +15,7 @@ use clap::Parser;
 pub mod config;
 pub mod tmux;
 
-use config::utils::resolve_absolute_path;
+use config::utils::resolve_path;
 
 pub const ABOUT: &str = r#"
 muxrs quickly launches and configures complex, reproducible tmux development environments.
@@ -94,7 +94,7 @@ fn main() {
   let args = {
     let mut a = Args::parse();
     if a.path.is_some() {
-      a.path = resolve_absolute_path(a.path.as_ref().unwrap().as_str()).into();
+      a.path = resolve_path(a.path.as_ref().unwrap().as_str()).into();
     }
     a
   };

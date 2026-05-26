@@ -37,17 +37,25 @@ pub fn git_path(path: &str) -> Result<String, git2::Error> {
   }
 }
 
-/// Resolves a relative path to an absolute path.
+/// Resolves a path by expanding `~` to `$HOME` and converting relative paths to absolute.
 ///
 /// # Arguments
-/// * `path` - Relative or absolute path to resolve
+/// * `path` - Path to resolve (may contain `~`, be relative, or absolute)
 ///
 /// # Returns
-/// The absolute path as a String.
-pub fn resolve_absolute_path(path: &str) -> String {
-  let relative_path = std::path::PathBuf::from(path);
-  let absolute_path = std::path::absolute(&relative_path).unwrap();
-  absolute_path.to_string_lossy().to_string()
+/// An absolute path with `~` expanded.
+pub fn resolve_path(path: &str) -> String {
+  let expanded = if let Some(rest) = path.strip_prefix("~") {
+    let home = std::env::var("HOME").unwrap_or_default();
+    format!("{}{}", home, rest)
+  } else {
+    path.to_string()
+  };
+  let path_buf = std::path::PathBuf::from(&expanded);
+  std::path::absolute(&path_buf)
+    .unwrap_or(path_buf)
+    .to_string_lossy()
+    .to_string()
 }
 
 /// Checks if a file exists at the given path.

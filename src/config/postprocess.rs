@@ -86,7 +86,7 @@ pub fn extrapolate(
           .session
           .starting_dir
           .clone()
-          .map(|s| process(s, args.clone()))
+          .map(|s| process(s, args.clone()).map(|p| super::utils::resolve_path(&p)))
           .transpose()?
       },
     },
@@ -100,7 +100,9 @@ pub fn extrapolate(
             starting_dir: {
               w.starting_dir
                 .as_ref()
-                .map(|s| process(s.to_string(), args.clone()))
+                .map(|s| {
+                  process(s.to_string(), args.clone()).map(|p| super::utils::resolve_path(&p))
+                })
                 .transpose()?
             },
             set_active: w.set_active,

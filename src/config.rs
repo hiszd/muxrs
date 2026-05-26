@@ -33,7 +33,7 @@ use utils::{
   exists_file,
   git_path,
   read_file,
-  resolve_absolute_path,
+  resolve_path,
   write_file,
 };
 
@@ -146,7 +146,7 @@ pub fn get_config_path(args: crate::Args) -> Result<String, ConfigError> {
       }
     }
     ConfigConf::NoConfigWithoutPath(g) => {
-      let p = resolve_absolute_path(".");
+      let p = resolve_path(".");
       if g {
         match git_path(&p) {
           Ok(g) => {
@@ -382,12 +382,12 @@ mod tests {
   }
 
   #[test]
-  pub fn test_resolve_absolute_path() {
+  pub fn test_resolve_path() {
     // Test with current directory
-    let result = utils::resolve_absolute_path(".");
+    let result = utils::resolve_path(".");
     assert!(std::path::Path::new(&result).is_absolute());
     // Test with a relative path
-    let result = utils::resolve_absolute_path("src");
+    let result = utils::resolve_path("src");
     assert!(std::path::Path::new(&result).is_absolute());
     assert!(result.ends_with("src"));
   }
