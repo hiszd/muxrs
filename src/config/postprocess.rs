@@ -107,6 +107,7 @@ pub fn extrapolate(
             },
             set_active: w.set_active,
             index: w.index,
+            layout: w.layout.clone(),
             panes: w.panes.clone(),
           })
         })

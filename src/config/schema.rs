@@ -38,6 +38,7 @@ impl Default for ConfigSchema {
           starting_dir: None,
           set_active: Some(true),
           index: None, // ✅ Auto-assign (will be 0 or base_index)
+          layout: None,
           panes: Some(vec![PaneSchema {
             command: Some("nvim".to_string()),
             is_vertical_split: None,
@@ -48,6 +49,7 @@ impl Default for ConfigSchema {
           starting_dir: None,
           set_active: None,
           index: None, // ✅ Auto-assign (will be 1 or base_index+1)
+          layout: None,
           panes: None,
         },
       ],
@@ -76,6 +78,10 @@ pub struct WindowSchema {
   /// Custom tmux window index (optional). Must be unique across all windows.
   /// Reasonable value < 1000. If None, auto-assigns based on position + base_index.
   pub index: Option<usize>,
+  /// Tmux window layout string (e.g. "main-vertical", "even-horizontal", "tiled").
+  /// Applied after all panes are created. If None, tmux default layout is used.
+  #[serde(default)]
+  pub layout: Option<String>,
   /// List of panes to create in this window. Each pane can run a command.
   /// Defaults to None (single pane with no command).
   #[serde(default)]

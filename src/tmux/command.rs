@@ -123,6 +123,31 @@ pub fn select_window(session_id: &str, window_id: &str) -> Result<(), TmuxComman
   }
 }
 
+/// Applies a layout to a window in a tmux session.
+///
+/// # Arguments
+/// * `session_id` - The session identifier
+/// * `window_index` - The window index
+/// * `layout` - The layout string (e.g. "main-vertical", "even-horizontal")
+// tmux select-layout -t {session}:{window} {layout}
+#[allow(dead_code)]
+pub fn select_layout(
+  session_id: &str,
+  window_index: usize,
+  layout: &str,
+) -> Result<(), TmuxCommandError> {
+  match Command::new("tmux")
+    .arg("select-layout")
+    .arg("-t")
+    .arg(format!("{}:{}", session_id, window_index))
+    .arg(layout)
+    .output()
+  {
+    Ok(_) => Ok(()),
+    Err(e) => Err(TmuxCommandError::UnknownError(e.to_string())),
+  }
+}
+
 /// Splits a window into multiple panes.
 ///
 /// # Arguments

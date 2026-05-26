@@ -272,6 +272,17 @@ fn main() {
         }
       }
     }
+    // Apply window layout if specified
+    if let Some(layout) = &window.layout {
+      match session.select_layout(window_idx, layout) {
+        Ok(_) => {
+          tracing::info!("Applied layout '{}' to window '{}'", layout, window.name);
+        }
+        Err(e) => {
+          tracing::error!("Failed to apply layout: {:?}", e);
+        }
+      }
+    }
     if let Some(true) = window.set_active {
       active_windows.push(window.clone());
     }
@@ -320,6 +331,7 @@ mod tests {
         starting_dir: Some("/etc/nothing".to_string()),
         set_active: None,
         index: None,
+        layout: None,
         panes: Some(vec![PaneSchema {
           command: Some("nvim".to_string()),
           is_vertical_split: None,

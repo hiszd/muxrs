@@ -95,7 +95,7 @@ muxrs looks for `muxrs.json` in the following order:
       "set_active": true,
       "panes": [
         {
-          "command": "nvim",
+          "command": ["nvim"],
           "is_vertical_split": false
         }
       ]
@@ -120,7 +120,7 @@ muxrs looks for `muxrs.json` in the following order:
 
 **PaneSchema:**
 
-- `command` (optional): Command to execute in the pane
+- `command` (optional): Array of commands to execute sequentially in the pane (e.g., `["nvim"]` or `["npm install", "npm run dev"]`)
 - `is_vertical_split` (optional): If true, split vertically; otherwise horizontal
 
 ---
@@ -162,8 +162,8 @@ muxrs looks for `muxrs.json` in the following order:
       "name": "server",
       "starting_dir": "/home/user/project/server",
       "panes": [
-        { "command": "npm run dev" },
-        { "command": "git status", "is_vertical_split": true }
+        { "command": ["npm run dev"] },
+        { "command": ["git status"], "is_vertical_split": true }
       ]
     },
     {
@@ -193,7 +193,7 @@ muxrs looks for `muxrs.json` in the following order:
     },
     {
       "name": "tests",
-      "panes": [{ "command": "npm test -- --watch" }]
+      "panes": [{ "command": ["npm test -- --watch"] }]
     },
     {
       "name": "terminal"
@@ -221,7 +221,7 @@ When no config file is found and fallback is enabled, muxrs automatically create
       "set_active": true,
       "panes": [
         {
-          "command": "nvim",
+          "command": ["nvim"],
           "is_vertical_split": null
         }
       ]

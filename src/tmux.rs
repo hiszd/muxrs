@@ -215,4 +215,17 @@ impl Session {
       Err(e) => Err(TmuxError::UnknownError(e.to_string())),
     }
   }
+
+  /// Applies a layout to a window in the tmux session.
+  ///
+  /// # Arguments
+  /// * `window_index` - The window index
+  /// * `layout` - The layout string (e.g. "main-vertical", "even-horizontal")
+  pub fn select_layout(&self, window_index: usize, layout: &str) -> Result<(), TmuxError> {
+    let actual_index = window_index + self.base_index;
+    match command::select_layout(&self.name, actual_index, layout) {
+      Ok(_) => Ok(()),
+      Err(e) => Err(TmuxError::UnknownError(e.to_string())),
+    }
+  }
 }

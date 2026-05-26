@@ -10,7 +10,9 @@
       "set_active": true,
       "panes": [
         {
-          "command": "nvim"
+          "command": [
+            "nvim"
+          ]
         }
       ]
     },

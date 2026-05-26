@@ -58,69 +58,9 @@ Add an optional `layout` field to `WindowSchema` in `src/config/schema.rs`:
 
 ---
 
-## 2. Multi-Command Panes
+## 2. Multi-Command Panes — ✅ Implemented
 
-### Problem
-
-Each pane currently accepts only a single `command` string. To run multiple commands in a pane, users must chain them with `&&` or `;` in a single string, which is fragile (e.g., quoting issues, conditional logic). tmuxinator supports an array form where multiple commands are sent sequentially via `send-keys`.
-
-### Proposed Config Change
-
-Allow `command` to accept either a single string or an array of strings. In JSON terms:
-
-```json
-{
-  "panes": [
-    { "command": "nvim" },
-    { "command": ["cd ~/project", "npm install", "npm run dev"] }
-  ]
-}
-```
-
-### Spec
-
-- **Type change**: `PaneSchema.command` changes from `Option<String>` to a custom enum or use `serde_json::Value` for flexibility. Recommended approach: use serde's `#[serde(untagged)]` enum:
-
-  ```rust
-  #[derive(Serialize, Deserialize, Debug, Clone)]
-  #[serde(untagged)]
-  pub enum CommandSpec {
-      Single(String),
-      Multiple(Vec<String>),
-  }
-  ```
-
-  Then `PaneSchema.command` becomes `Option<CommandSpec>`.
-
-- **Behavior**: 
-  - `Single(cmd)` — behaves exactly as today: one `send-keys` call.
-  - `Multiple(cmds)` — iterates over each command in order, calling `send_keys` for each. Each command gets `C-m` (Enter) appended, so the pane executes them sequentially.
-- **Backward compatibility**: `serde(untagged)` handles both `"command": "nvim"` and `"command": ["cmd1", "cmd2"]` transparently. Old configs continue to work unchanged.
-- **Default**: `None` — no command is sent, pane opens at shell prompt.
-
-### Implementation Notes
-
-- Define `CommandSpec` in `src/config/schema.rs`.
-- In `main.rs`, the pane command loop (around line 277) would become:
-
-  ```rust
-  if let Some(cmd_spec) = &pane.command {
-      match cmd_spec {
-          CommandSpec::Single(cmd) => {
-              session.send_keys(window, cmd, Some(j))?;
-          }
-          CommandSpec::Multiple(cmds) => {
-              for cmd in cmds {
-                  session.send_keys(window, cmd, Some(j))?;
-              }
-          }
-      }
-  }
-  ```
-
-- The `extrapolate()` function in `postprocess.rs` needs to handle `CommandSpec` — only variable-substitute string values inside it, not the enum wrapper.
-
----
+Now updated to use `"command": ["cmd1", "cmd2"]` syntax. See `PaneSchema.command: Option<Vec<String>>`.
 
 ## 3. Local Project Config (`.muxrs.json`)
 
