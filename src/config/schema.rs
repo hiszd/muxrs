@@ -37,10 +37,10 @@ impl Default for ConfigSchema {
           name: "nvim".to_string(),
           starting_dir: None,
           set_active: Some(true),
-          index: None, // ✅ Auto-assign (will be 0 or base_index)
+          index: None,
           layout: None,
           panes: Some(vec![PaneSchema {
-            command: Some("nvim".to_string()),
+            command: Some(vec!["nvim".to_string()]),
             is_vertical_split: None,
           }]),
         },
@@ -48,7 +48,7 @@ impl Default for ConfigSchema {
           name: "terminal".to_string(),
           starting_dir: None,
           set_active: None,
-          index: None, // ✅ Auto-assign (will be 1 or base_index+1)
+          index: None,
           layout: None,
           panes: None,
         },
@@ -92,8 +92,8 @@ pub struct WindowSchema {
 /// Defines a pane within a window.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct PaneSchema {
-  /// Command to execute in this pane (e.g., "nvim", "top", "htop").
-  pub command: Option<String>,
+  /// Commands to execute in this pane, in order (e.g. ["nvim"], ["npm install", "npm run dev"]).
+  pub command: Option<Vec<String>>,
   /// If true, split vertically; if false or None, split horizontally.
   pub is_vertical_split: Option<bool>, // dictates split direction [9]
 }

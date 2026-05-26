@@ -259,14 +259,16 @@ fn main() {
           }
         }
         // NOTE: Execute the command in the pane
-        if pane.command.is_some() {
-          match session.send_keys(window, &pane.command.clone().unwrap(), None) {
-            Ok(_) => {
-              tracing::info!("Executed command");
-            }
-            Err(e) => {
-              tracing::error!("{:?}", e.to_string());
-              return;
+        if let Some(commands) = &pane.command {
+          for cmd in commands {
+            match session.send_keys(window, cmd, None) {
+              Ok(_) => {
+                tracing::info!("Executed command");
+              }
+              Err(e) => {
+                tracing::error!("{:?}", e.to_string());
+                return;
+              }
             }
           }
         }
@@ -333,7 +335,7 @@ mod tests {
         index: None,
         layout: None,
         panes: Some(vec![PaneSchema {
-          command: Some("nvim".to_string()),
+          command: Some(vec!["nvim".to_string()]),
           is_vertical_split: None,
         }]),
       }],

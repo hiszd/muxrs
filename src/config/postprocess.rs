@@ -22,6 +22,7 @@ use regex::Regex;
 
 use super::schema::{
   ConfigSchema,
+  PaneSchema,
   SessionSchema,
   WindowSchema,
 };
@@ -108,7 +109,31 @@ pub fn extrapolate(
             set_active: w.set_active,
             index: w.index,
             layout: w.layout.clone(),
-            panes: w.panes.clone(),
+            panes: w
+              .panes
+              .as_ref()
+              .map(|panes| {
+                panes
+                  .iter()
+                  .map(|p| {
+                    let command = p
+                      .command
+                      .as_ref()
+                      .map(|cmds| {
+                        cmds
+                          .iter()
+                          .map(|cmd| process(cmd.clone(), args.clone()))
+                          .collect::<Result<Vec<_>, _>>()
+                      })
+                      .transpose()?;
+                    Ok(PaneSchema {
+                      command,
+                      is_vertical_split: p.is_vertical_split,
+                    })
+                  })
+                  .collect::<Result<Vec<_>, _>>()
+              })
+              .transpose()?,
           })
         })
         .collect::<Result<Vec<WindowSchema>, ExtrapolationError>>()?
