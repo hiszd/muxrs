@@ -551,6 +551,7 @@ mod tests {
       session: schema::SessionSchema {
         name: "test".into(),
         starting_dir: None,
+        pre_window: None,
       },
       windows: vec![schema::WindowSchema {
         name: "test".into(),

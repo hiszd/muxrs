@@ -258,6 +258,18 @@ fn main() {
             }
           }
         }
+        // NOTE: Execute the pre_window command before pane-specific commands
+        if let Some(pre) = &config.session.pre_window {
+          match session.send_keys(window, pre, None) {
+            Ok(_) => {
+              tracing::info!("Executed pre_window command");
+            }
+            Err(e) => {
+              tracing::error!("{:?}", e.to_string());
+              return;
+            }
+          }
+        }
         // NOTE: Execute the command in the pane
         if let Some(commands) = &pane.command {
           for cmd in commands {
@@ -327,6 +339,7 @@ mod tests {
       crate::config::schema::SessionSchema {
         name: "nvim".to_string(),
         starting_dir: Some("/etc/nothing".to_string()),
+        pre_window: None,
       },
       vec![WindowSchema {
         name: "nvim".to_string(),

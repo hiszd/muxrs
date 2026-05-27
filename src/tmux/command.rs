@@ -14,10 +14,7 @@
 //! - `respawn_window`: Respawns a window with a new command
 //! - `send_keys`: Sends keystrokes to a pane
 
-use std::{
-  os::unix::process::CommandExt,
-  process::Command,
-};
+use std::{os::unix::process::CommandExt, process::Command};
 
 use crate::config::schema::SessionSchema;
 

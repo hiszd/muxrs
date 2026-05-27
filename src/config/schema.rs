@@ -31,6 +31,7 @@ impl Default for ConfigSchema {
       session: SessionSchema {
         name: "%selected_directory_short%".to_string(),
         starting_dir: Some("%selected_directory%".to_string()),
+        pre_window: None,
       },
       windows: vec![
         WindowSchema {
@@ -64,6 +65,11 @@ pub struct SessionSchema {
   pub name: String,
   /// Default starting directory for windows. Windows can override this.
   pub starting_dir: Option<String>,
+  /// Command to run in every pane before its specific commands.
+  /// Useful for version managers (nvm, rbenv), activating virtualenvs, etc.
+  /// Supports variable substitution (e.g. `%selected_directory%`).
+  #[serde(default)]
+  pub pre_window: Option<String>,
 }
 
 /// Defines a window within a tmux session.

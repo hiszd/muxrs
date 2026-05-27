@@ -90,6 +90,12 @@ pub fn extrapolate(
           .map(|s| process(s, args.clone()).map(|p| super::utils::resolve_path(&p)))
           .transpose()?
       },
+      pre_window: config
+        .session
+        .pre_window
+        .clone()
+        .map(|s| process(s, args.clone()))
+        .transpose()?,
     },
     windows: {
       config

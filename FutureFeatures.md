@@ -68,7 +68,7 @@ Now checks for `./muxrs.json` (or `[PATH]/muxrs.json`) before falling through to
 
 ---
 
-## 4. Pre-Window Command
+## 4. Pre-Window Command — ✅ Implemented
 
 ### Problem
 
