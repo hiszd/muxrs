@@ -15,19 +15,29 @@ pub struct ConfigSchema {
   /// Defaults to an empty vec if not specified.
   #[serde(default)]
   pub windows: Vec<WindowSchema>,
+  /// Script to run before building the tmux session (new sessions only).
+  /// Runs via `sh -c`. If the script exits non-zero, session creation is aborted.
+  /// Supports variable substitution (e.g. `%selected_directory%`).
+  #[serde(default)]
+  pub before_script: Option<String>,
 }
 
 impl ConfigSchema {
   /// Creates a new ConfigSchema with the given session and windows.
   #[allow(dead_code)]
   pub fn new(session: SessionSchema, windows: Vec<WindowSchema>) -> ConfigSchema {
-    ConfigSchema { session, windows }
+    ConfigSchema {
+      session,
+      windows,
+      before_script: None,
+    }
   }
 }
 
 impl Default for ConfigSchema {
   fn default() -> Self {
     ConfigSchema {
+      before_script: None,
       session: SessionSchema {
         name: "%selected_directory_short%".to_string(),
         starting_dir: Some("%selected_directory%".to_string()),

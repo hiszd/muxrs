@@ -80,6 +80,11 @@ pub fn extrapolate(
   args: crate::Args,
 ) -> Result<ConfigSchema, ExtrapolationError> {
   Ok(ConfigSchema {
+    before_script: config
+      .before_script
+      .clone()
+      .map(|s| process(s, args.clone()))
+      .transpose()?,
     session: SessionSchema {
       name: sanitize_name(&process(config.session.name.clone(), args.clone())?),
       starting_dir: {

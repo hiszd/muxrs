@@ -553,6 +553,7 @@ mod tests {
   #[test]
   pub fn test_pane_commands_extrapolated() {
     let config = schema::ConfigSchema {
+      before_script: None,
       session: schema::SessionSchema {
         name: "test".into(),
         starting_dir: None,
@@ -667,6 +668,7 @@ mod tests {
   #[test]
   pub fn test_command_before_extrapolated() {
     let config = schema::ConfigSchema {
+      before_script: None,
       session: schema::SessionSchema {
         name: "test".into(),
         starting_dir: None,
@@ -723,6 +725,61 @@ mod tests {
       deserialized.windows[0].command_before.as_deref(),
       Some("cd server && source .venv/bin/activate")
     );
+  }
+
+  // ── Before-Script Hook ──
+
+  #[test]
+  pub fn test_before_script_serialization() {
+    let json = r#"{
+      "session": { "name": "test", "starting_dir": null },
+      "windows": [],
+      "before_script": "./scripts/setup.sh"
+    }"#;
+    let config: schema::ConfigSchema = serde_json::from_str(json).unwrap();
+    assert_eq!(config.before_script.as_deref(), Some("./scripts/setup.sh"));
+
+    let serialized = serde_json::to_string(&config).unwrap();
+    let deserialized: schema::ConfigSchema = serde_json::from_str(&serialized).unwrap();
+    assert_eq!(deserialized.before_script.as_deref(), Some("./scripts/setup.sh"));
+  }
+
+  #[test]
+  pub fn test_before_script_default_none() {
+    let json = r#"{
+      "session": { "name": "test", "starting_dir": null },
+      "windows": []
+    }"#;
+    let config: schema::ConfigSchema = serde_json::from_str(json).unwrap();
+    assert!(config.before_script.is_none());
+  }
+
+  #[test]
+  pub fn test_before_script_extrapolated() {
+    let config = schema::ConfigSchema {
+      before_script: Some("%current_directory_short%".to_string()),
+      session: schema::SessionSchema {
+        name: "test".into(),
+        starting_dir: None,
+        command_before: None,
+      },
+      windows: vec![],
+    };
+    let args = crate::Args {
+      no_git: false,
+      config: None,
+      debug: false,
+      no_fallback: false,
+      no_attach: false,
+      verify: false,
+      populate: false,
+      completions: None,
+      path: None,
+    };
+    let result = postprocess::extrapolate(config, args).unwrap();
+    let script = result.before_script.unwrap();
+    assert_ne!(script, "%current_directory_short%");
+    assert!(!script.contains('%'), "variable should have been replaced, got: {}", script);
   }
 
   // ── Local Project Config ──

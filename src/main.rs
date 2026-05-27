@@ -183,7 +183,28 @@ fn main() {
   // NOTE: Step 2: Ensure a session does not exist already with the name specified in the config
   // NOTE: Step 3: Create the session
   let session = match tmux::Session::new(config.session.clone()) {
-    Ok(s) => s,
+    Ok(s) => {
+      if let Some(script) = &config.before_script {
+        match std::process::Command::new("sh")
+          .arg("-c")
+          .arg(script)
+          .status()
+        {
+          Ok(status) if status.success() => {
+            tracing::info!("Executed before_script");
+          }
+          Ok(status) => {
+            tracing::error!("before_script failed with exit code: {:?}", status.code());
+            return;
+          }
+          Err(e) => {
+            tracing::error!("Failed to execute before_script: {}", e);
+            return;
+          }
+        }
+      }
+      s
+    }
     Err(e) => match e {
       tmux::TmuxError::CouldNotCreateSession(_) => {
         if !args.no_attach {

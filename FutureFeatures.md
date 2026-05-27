@@ -74,70 +74,9 @@ Now checks for `./muxrs.json` (or `[PATH]/muxrs.json`) before falling through to
 
 ---
 
-## 5. Shell Completions
+## 5. Shell Completions — ✅ Implemented
 
-### Problem
-
-muxrs currently has no tab-completion support. Users must remember all CLI flags (`--config`, `--no-git`, `--no-attach`, etc.) and any path arguments manually. This is a polish issue that affects day-to-day usability.
-
-### Spec
-
-**Target shells**: bash and zsh initially (covers ~95% of users). fish can follow.
-
-**Generated completions** should include:
-- All CLI flags: `--config`, `--no-git`, `--debug`, `--no-fallback`, `--no-attach`, `--verify`, `--populate`
-- Short flags: `-c`, `-g`, `-d`, `-f`, `-a`, `-v`, `-p`
-- `--config`: file path completion (existing files with `.json` extension)
-- `PATH` argument: directory path completion
-
-**Delivery**: Provide a `completions/` directory in the repo with pre-generated completion scripts, plus a CLI flag `muxrs --completions <shell>` that prints the completion script to stdout (for easy sourcing):
-
-```bash
-# In .bashrc or .zshrc:
-source <(muxrs --completions bash)
-```
-
-### Implementation Notes
-
-- Use `clap_complete` crate (already works with clap v4 which is what muxrs uses). Add it as a dependency.
-- In `main.rs`, add handling for `--completions` flag:
-
-  ```rust
-  // Very early in main(), before other logic:
-  if let Ok(shell) = std::env::var("MUXRS_COMPLETIONS") {
-      // Alternative: a --completions CLI argument
-  }
-  ```
-
-  Better approach: add a `--completions <SHELL>` argument to `Args`:
-
-  ```rust
-  /// Generate shell completions and exit.
-  #[arg(long)]
-  pub completions: Option<String>,
-  ```
-
-  Then in `main()`:
-
-  ```rust
-  if let Some(shell) = &args.completions {
-      let app = Args::command();
-      let shell_var = match shell.as_str() {
-          "bash" => clap_complete::Shell::Bash,
-          "zsh" => clap_complete::Shell::Zsh,
-          "fish" => clap_complete::Shell::Fish,
-          _ => {
-              eprintln!("Unknown shell: {}. Supported: bash, zsh, fish", shell);
-              return;
-          }
-      };
-      clap_complete::generate(shell_var, &mut app.clone(), "muxrs", &mut std::io::stdout());
-      return;
-  }
-  ```
-
-- Add `clap_complete` dependency to `Cargo.toml` (it's developed alongside clap).
-- Pre-generated scripts in `completions/` can be sourced directly by users who don't want to run the binary just for completions.
+**Implementation**: `--completions <SHELL>` CLI flag via `clap_complete`, pre-generated scripts in `completions/`. See README for usage.
 
 ---
 
@@ -147,56 +86,9 @@ source <(muxrs --completions bash)
 
 ---
 
-## 7. Before-Script Hook (`before_script`)
+## 7. Before-Script Hook (`before_script`) — ✅ Implemented
 
-### Problem
-
-Some projects require setup before the tmux session can be built: cloning repos, installing dependencies, creating virtualenvs, running database migrations. Currently users must do this manually before running `muxrs`, or hack it into pane commands (which runs inside tmux, not before session creation).
-
-### Proposed Config Change
-
-Add an optional `before_script` field to `ConfigSchema` (session-level):
-
-```json
-{
-  "session": {
-    "name": "my-project",
-    "starting_dir": "%selected_directory%"
-  },
-  "windows": [...],
-  "before_script": "./scripts/setup.sh"
-}
-```
-
-### Spec
-
-- **Type**: `Option<String>` on `ConfigSchema` (not `SessionSchema` — it runs before any tmux interaction).
-- **Behavior**: Before creating or attaching to any tmux session, run the specified command via `std::process::Command`. If the command exits with a non-zero status code, abort session creation and print the error. If it exits 0, proceed normally.
-- **Working directory**: The resolved session `starting_dir` (or current directory if None).
-- **Variable substitution**: The `before_script` value goes through `process()` in `extrapolate()`, so `%selected_directory%` works.
-- **Default**: `None` — no script is run.
-
-### Implementation Notes
-
-- Add `before_script: Option<String>` to `ConfigSchema` in `src/config/schema.rs` with `#[serde(default)]`.
-- Process in `extrapolate()` (output goes to processed config, not a struct field — or keep it on `ConfigSchema` and process separately).
-- In `main.rs`, after config loading/validation but before session creation/attach, execute:
-
-  ```rust
-  if let Some(script) = &config.before_script {
-      let status = std::process::Command::new("sh")
-          .arg("-c")
-          .arg(script)
-          .status()
-          .map_err(|e| format!("Failed to execute before_script: {}", e))?;
-      if !status.success() {
-          eprintln!("before_script failed with exit code: {:?}", status.code());
-          return;
-      }
-  }
-  ```
-
-- Note: The `before_script` runs every time `muxrs` is invoked, including when attaching to an existing session. Users should make their scripts idempotent.
+**Implementation**: `config.before_script` field on `ConfigSchema`, runs via `sh -c` on new session creation (not on attach). Variable substitution supported. See README for usage.
 
 ---
 
