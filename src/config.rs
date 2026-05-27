@@ -631,6 +631,68 @@ mod tests {
     );
   }
 
+  // ── Pre-Window Command ──
+
+  #[test]
+  pub fn test_pre_window_serialization() {
+    let json = r#"{
+      "session": { "name": "test", "starting_dir": null, "pre_window": "nvm use 20" },
+      "windows": []
+    }"#;
+    let config: schema::ConfigSchema = serde_json::from_str(json).unwrap();
+    assert_eq!(config.session.pre_window.as_deref(), Some("nvm use 20"));
+
+    let serialized = serde_json::to_string(&config).unwrap();
+    let deserialized: schema::ConfigSchema = serde_json::from_str(&serialized).unwrap();
+    assert_eq!(deserialized.session.pre_window.as_deref(), Some("nvm use 20"));
+  }
+
+  #[test]
+  pub fn test_pre_window_default_none() {
+    let json = r#"{
+      "session": { "name": "test", "starting_dir": null },
+      "windows": []
+    }"#;
+    let config: schema::ConfigSchema = serde_json::from_str(json).unwrap();
+    assert!(config.session.pre_window.is_none());
+  }
+
+  #[test]
+  pub fn test_pre_window_extrapolated() {
+    let config = schema::ConfigSchema {
+      session: schema::SessionSchema {
+        name: "test".into(),
+        starting_dir: None,
+        pre_window: Some("%current_directory_short%".to_string()),
+      },
+      windows: vec![],
+    };
+    let args = crate::Args {
+      no_git: false,
+      config: None,
+      debug: false,
+      no_fallback: false,
+      no_attach: false,
+      verify: false,
+      populate: false,
+      path: None,
+    };
+    let result = postprocess::extrapolate(config, args).unwrap();
+    let pre = result.session.pre_window.unwrap();
+    assert_ne!(pre, "%current_directory_short%");
+    assert!(!pre.contains('%'), "variable should have been replaced, got: {}", pre);
+  }
+
+  #[test]
+  pub fn test_pre_window_default_roundtrip() {
+    let config = schema::ConfigSchema::default();
+    assert!(config.session.pre_window.is_none());
+
+    let json = serde_json::to_string_pretty(&config).unwrap();
+    let deserialized: schema::ConfigSchema = serde_json::from_str(&json).unwrap();
+    assert!(deserialized.session.pre_window.is_none());
+  }
+
   // ── Local Project Config ──
 
   #[test]
