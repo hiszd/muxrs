@@ -17,6 +17,7 @@ It reads `muxrs.json` from the git root or XDG config directory and creates a ne
 - **Self-configuring**: Creates default config automatically if none exists
 - **Verify mode**: Validate config without creating a session
 - **Populate mode**: Generate default config file from command line
+- **Shell completions**: Tab-completion for bash, zsh, and fish
 
 ---
 
@@ -45,6 +46,7 @@ Based on the available command-line arguments:
  | `--no-attach` | `-a` | Don't attach to the tmux session after it is created |
  | `--verify` | `-v` | Check the config file for validity instead of creating the session |
  | `--populate` | `-p` | Populate the config file with default values |
+ | `--completions <SHELL>` | (long only) | Generate shell completions and exit (bash, zsh, fish) |
  | `PATH` | (positional) | The path to the working directory |
 
 **Note on `--no-git`:** By default, muxrs looks for the git repository root to locate the config file. Use `--no-git` to disable this behavior and use the specified path or current directory directly.
@@ -66,6 +68,11 @@ muxrs --verify
 
 # Generate a default config file
 muxrs --populate --config ./muxrs.json
+
+# Generate shell completions
+muxrs --completions bash  # bash
+muxrs --completions zsh   # zsh
+muxrs --completions fish  # fish
 ```
 
 ---
@@ -288,6 +295,42 @@ muxrs is similar to tmuxinator but with several advantages:
 - **Variable extrapolation**: Dynamic config values based on current/selected directory
 - **XDG compliance**: Follows XDG Base Directory specification for config storage
 - **No Ruby dependency**: Pure Rust binary, easier to distribute
+
+---
+
+## Shell Completions
+
+muxrs provides tab-completion for bash, zsh, and fish.
+
+### Dynamic generation (recommended)
+
+Add to your shell's config file to generate completions on the fly:
+
+```bash
+# bash (~/.bashrc)
+source <(muxrs --completions bash)
+
+# zsh (~/.zshrc)
+source <(muxrs --completions zsh)
+
+# fish (~/.config/fish/config.fish)
+muxrs --completions fish | source
+```
+
+### Pre-generated scripts
+
+Pre-generated completion scripts are also available in the `completions/` directory:
+
+```bash
+# bash
+source completions/muxrs.bash
+
+# zsh
+source completions/muxrs.zsh
+
+# fish
+source completions/muxrs.fish
+```
 
 ---
 

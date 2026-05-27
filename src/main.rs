@@ -11,7 +11,10 @@
 //! 4. Execute startup commands in each pane
 //! 5. Optionally attach to the created session
 
-use clap::Parser;
+use clap::{
+  CommandFactory,
+  Parser,
+};
 pub mod config;
 pub mod tmux;
 
@@ -81,6 +84,14 @@ pub struct Args {
   #[arg(short, long)]
   pub populate: bool,
 
+  /// Generate shell completions and exit.
+  ///
+  /// Supported shells: bash, zsh, fish.
+  /// Prints the completion script to stdout for easy sourcing:
+  /// `source <(muxrs --completions bash)`
+  #[arg(long)]
+  pub completions: Option<String>,
+
   /// Working directory path.
   ///
   /// Specifies the directory to use for config file resolution.
@@ -98,6 +109,21 @@ fn main() {
     }
     a
   };
+
+  if let Some(shell) = &args.completions {
+    let mut cmd = Args::command();
+    let shell_var = match shell.as_str() {
+      "bash" => clap_complete::Shell::Bash,
+      "zsh" => clap_complete::Shell::Zsh,
+      "fish" => clap_complete::Shell::Fish,
+      _ => {
+        eprintln!("Unknown shell: {}. Supported: bash, zsh, fish", shell);
+        return;
+      }
+    };
+    clap_complete::generate(shell_var, &mut cmd, "muxrs", &mut std::io::stdout());
+    return;
+  }
 
   if args.debug {
     tracing_subscriber::fmt()

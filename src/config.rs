@@ -340,6 +340,7 @@ mod tests {
       no_git: false,
       path: Some("/etc/".to_string()),
       populate: false,
+      completions: None,
       config: None,
       debug: false,
       no_fallback: true,
@@ -360,6 +361,7 @@ mod tests {
       no_git: true,
       path: Some("/etc/".to_string()),
       populate: false,
+      completions: None,
       config: None,
       debug: false,
       no_fallback: true,
@@ -420,6 +422,7 @@ mod tests {
       path: Some("/home/user/project".to_string()),
       config: None,
       populate: false,
+      completions: None,
       debug: false,
       no_fallback: false,
       no_attach: false,
@@ -439,6 +442,7 @@ mod tests {
       path: None,
       config: None,
       populate: false,
+      completions: None,
       debug: false,
       no_fallback: false,
       no_attach: false,
@@ -573,6 +577,7 @@ mod tests {
       no_attach: false,
       verify: false,
       populate: false,
+      completions: None,
       path: None,
     };
     let result = postprocess::extrapolate(config, args).unwrap();
@@ -675,6 +680,7 @@ mod tests {
       no_attach: false,
       verify: false,
       populate: false,
+      completions: None,
       path: None,
     };
     let result = postprocess::extrapolate(config, args).unwrap();
@@ -714,6 +720,7 @@ mod tests {
       no_attach: false,
       verify: false,
       populate: false,
+      completions: None,
       path: Some(dir.to_string_lossy().to_string()),
     };
     let config = get_config(args).unwrap();
@@ -748,6 +755,7 @@ mod tests {
       no_attach: false,
       verify: false,
       populate: false,
+      completions: None,
       path: Some(dir_a.to_string_lossy().to_string()),
     };
     let config = get_config(args).unwrap();
@@ -770,6 +778,7 @@ mod tests {
       no_attach: false,
       verify: false,
       populate: false,
+      completions: None,
       path: Some(dir.to_string_lossy().to_string()),
     };
     match get_config(args) {
