@@ -225,6 +225,20 @@ fn main() {
     },
   };
 
+  // Set session-level environment variables
+  if let Some(env_vars) = &config.session.environment {
+    for (key, value) in env_vars {
+      match session.set_environment(key, value) {
+        Ok(_) => {
+          tracing::info!("Set session environment variable: {}={}", key, value);
+        }
+        Err(e) => {
+          tracing::error!("Failed to set environment variable: {:?}", e);
+        }
+      }
+    }
+  }
+
   // Resolve all window indices (assign concrete indices where None, avoid collisions)
   if let Err(e) = config::resolve_window_indices(&mut config.windows, session.base_index) {
     tracing::error!("{:?}", e.to_string());
@@ -286,6 +300,25 @@ fn main() {
         }
       }
     }
+    // Set window-level environment variables (override session vars)
+    if let Some(env_vars) = &window.environment {
+      for (key, value) in env_vars {
+        match session.set_environment(key, value) {
+          Ok(_) => {
+            tracing::info!(
+              "Set window environment variable: {}={} for window '{}'",
+              key,
+              value,
+              window.name
+            );
+          }
+          Err(e) => {
+            tracing::error!("Failed to set environment variable: {:?}", e);
+          }
+        }
+      }
+    }
+
     let mut focused_pane: Option<usize> = None;
     if window.panes.is_some() {
       for (j, pane) in window.panes.clone().unwrap().iter().enumerate() {
@@ -318,6 +351,20 @@ fn main() {
             );
           }
         }
+        // Set pane-level environment variables (override session and window vars)
+        if let Some(env_vars) = &pane.environment {
+          for (key, value) in env_vars {
+            match session.set_environment(key, value) {
+              Ok(_) => {
+                tracing::info!("Set pane environment variable: {}={} for pane {}", key, value, j);
+              }
+              Err(e) => {
+                tracing::error!("Failed to set environment variable: {:?}", e);
+              }
+            }
+          }
+        }
+
         // NOTE: Execute command_before cascade: session → window → pane commands
         if let Some(pre) = &config.session.command_before {
           match session.send_keys(window, pre, None) {
@@ -422,6 +469,7 @@ mod tests {
         name: "nvim".to_string(),
         starting_dir: Some("/etc/nothing".to_string()),
         command_before: None,
+        environment: None,
       },
       vec![WindowSchema {
         name: "nvim".to_string(),
@@ -430,10 +478,12 @@ mod tests {
         index: None,
         layout: None,
         command_before: None,
+        environment: None,
         panes: Some(vec![PaneSchema {
           command: Some(vec!["nvim".to_string()]),
           is_vertical_split: None,
           focus: None,
+          environment: None,
         }]),
       }],
     );

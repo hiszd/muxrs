@@ -18,6 +18,8 @@
 //! The `extrapolate` function processes a `ConfigSchema` and replaces
 //! all variable references with their actual values based on the provided arguments.
 
+use std::collections::HashMap;
+
 use regex::Regex;
 
 use super::schema::{
@@ -67,6 +69,32 @@ fn sanitize_name(name: &str) -> String {
     .collect()
 }
 
+/// Processes environment variable mappings, running both keys and values through variable substitution.
+///
+/// # Arguments
+/// * `env_vars` - Optional HashMap of environment variables to process
+/// * `args` - Command-line arguments (used for path resolution)
+///
+/// # Returns
+/// An optional processed HashMap with all variables replaced, or an error.
+fn process_env_vars(
+  env_vars: Option<HashMap<String, String>>,
+  args: crate::Args,
+) -> Result<Option<HashMap<String, String>>, ExtrapolationError> {
+  match env_vars {
+    Some(map) => {
+      let mut processed = HashMap::new();
+      for (key, value) in map {
+        let processed_key = process(key, args.clone())?;
+        let processed_value = process(value, args.clone())?;
+        processed.insert(processed_key, processed_value);
+      }
+      Ok(Some(processed))
+    }
+    None => Ok(None),
+  }
+}
+
 /// Processes a configuration and replaces all variable references with actual values.
 ///
 /// # Arguments
@@ -101,6 +129,7 @@ pub fn extrapolate(
         .clone()
         .map(|s| process(s, args.clone()))
         .transpose()?,
+      environment: process_env_vars(config.session.environment.clone(), args.clone())?,
     },
     windows: {
       config
@@ -125,6 +154,7 @@ pub fn extrapolate(
               .as_ref()
               .map(|s| process(s.to_string(), args.clone()))
               .transpose()?,
+            environment: process_env_vars(w.environment.clone(), args.clone())?,
             panes: w
               .panes
               .as_ref()
@@ -146,6 +176,7 @@ pub fn extrapolate(
                       command,
                       is_vertical_split: p.is_vertical_split,
                       focus: p.focus,
+                      environment: process_env_vars(p.environment.clone(), args.clone())?,
                     })
                   })
                   .collect::<Result<Vec<_>, _>>()

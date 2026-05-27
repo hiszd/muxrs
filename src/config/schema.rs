@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use serde::{
   Deserialize,
   Serialize,
@@ -42,6 +44,7 @@ impl Default for ConfigSchema {
         name: "%selected_directory_short%".to_string(),
         starting_dir: Some("%selected_directory%".to_string()),
         command_before: None,
+        environment: None,
       },
       windows: vec![
         WindowSchema {
@@ -51,10 +54,12 @@ impl Default for ConfigSchema {
           index: None,
           layout: None,
           command_before: None,
+          environment: None,
           panes: Some(vec![PaneSchema {
             command: Some(vec!["nvim".to_string()]),
             is_vertical_split: None,
             focus: None,
+            environment: None,
           }]),
         },
         WindowSchema {
@@ -64,6 +69,7 @@ impl Default for ConfigSchema {
           index: None,
           layout: None,
           command_before: None,
+          environment: None,
           panes: None,
         },
       ],
@@ -84,6 +90,11 @@ pub struct SessionSchema {
   /// Windows can override/append with their own `command_before`.
   #[serde(default)]
   pub command_before: Option<String>,
+  /// Environment variables to set for the entire session.
+  /// Applied after session creation. Windows and panes can override these.
+  /// Both keys and values support variable substitution.
+  #[serde(default)]
+  pub environment: Option<HashMap<String, String>>,
 }
 
 /// Defines a window within a tmux session.
@@ -111,6 +122,11 @@ pub struct WindowSchema {
   /// each pane's commands. Supports variable substitution.
   #[serde(default)]
   pub command_before: Option<String>,
+  /// Environment variables for this window's panes.
+  /// Overrides session-level variables with the same key.
+  /// Both keys and values support variable substitution.
+  #[serde(default)]
+  pub environment: Option<HashMap<String, String>>,
   #[serde(default)]
   pub panes: Option<Vec<PaneSchema>>,
 }
@@ -127,4 +143,9 @@ pub struct PaneSchema {
   /// Only one pane per window can be focused; the first one wins if multiple are set.
   #[serde(default)]
   pub focus: Option<bool>,
+  /// Environment variables for this specific pane.
+  /// Overrides both session-level and window-level variables with the same key.
+  /// Both keys and values support variable substitution.
+  #[serde(default)]
+  pub environment: Option<HashMap<String, String>>,
 }

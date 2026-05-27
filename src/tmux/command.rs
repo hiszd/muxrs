@@ -336,6 +336,28 @@ pub fn select_pane(
   }
 }
 
+/// Sets an environment variable in a tmux session.
+///
+/// # Arguments
+/// * `session_name` - The session name
+/// * `key` - The environment variable name
+/// * `value` - The environment variable value
+// tmux set-environment -t {session} {key} {value}
+#[allow(dead_code)]
+pub fn set_environment(session_name: &str, key: &str, value: &str) -> Result<(), TmuxCommandError> {
+  match Command::new("tmux")
+    .arg("set-environment")
+    .arg("-t")
+    .arg(session_name)
+    .arg(key)
+    .arg(value)
+    .output()
+  {
+    Ok(_) => Ok(()),
+    Err(e) => Err(TmuxCommandError::UnknownError(e.to_string())),
+  }
+}
+
 /* **********************************************
 *                Pane Commands
 ********************************************** */

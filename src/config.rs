@@ -465,6 +465,7 @@ mod tests {
       index: idx,
       layout: None,
       command_before: None,
+      environment: None,
       panes: None,
     }
   }
@@ -558,6 +559,7 @@ mod tests {
         name: "test".into(),
         starting_dir: None,
         command_before: None,
+        environment: None,
       },
       windows: vec![schema::WindowSchema {
         name: "test".into(),
@@ -566,10 +568,12 @@ mod tests {
         index: None,
         layout: None,
         command_before: None,
+        environment: None,
         panes: Some(vec![schema::PaneSchema {
           command: Some(vec!["%current_directory_short%".to_string()]),
           is_vertical_split: None,
           focus: None,
+          environment: None,
         }]),
       }],
     };
@@ -674,6 +678,7 @@ mod tests {
         name: "test".into(),
         starting_dir: None,
         command_before: Some("%current_directory_short%".to_string()),
+        environment: None,
       },
       windows: vec![],
     };
@@ -842,6 +847,7 @@ mod tests {
         name: "test".into(),
         starting_dir: None,
         command_before: None,
+        environment: None,
       },
       windows: vec![],
     };
@@ -860,6 +866,121 @@ mod tests {
     let script = result.before_script.unwrap();
     assert_ne!(script, "%current_directory_short%");
     assert!(!script.contains('%'), "variable should have been replaced, got: {}", script);
+  }
+
+  // ── Environment Variables ──
+
+  #[test]
+  pub fn test_environment_session_serialization() {
+    let json = r#"{
+      "session": { "name": "test", "starting_dir": null, "environment": { "NODE_ENV": "production", "PORT": "3000" } },
+      "windows": []
+    }"#;
+    let config: schema::ConfigSchema = serde_json::from_str(json).unwrap();
+    let env = config.session.environment.as_ref().unwrap();
+    assert_eq!(env.get("NODE_ENV").unwrap(), "production");
+    assert_eq!(env.get("PORT").unwrap(), "3000");
+
+    let serialized = serde_json::to_string(&config).unwrap();
+    let deserialized: schema::ConfigSchema = serde_json::from_str(&serialized).unwrap();
+    let env2 = deserialized.session.environment.as_ref().unwrap();
+    assert_eq!(env2.get("NODE_ENV").unwrap(), "production");
+  }
+
+  #[test]
+  pub fn test_environment_window_serialization() {
+    let json = r#"{
+      "session": { "name": "test", "starting_dir": null },
+      "windows": [{
+        "name": "main",
+        "starting_dir": null,
+        "environment": { "DJANGO_SETTINGS_MODULE": "my_app.settings.local" }
+      }]
+    }"#;
+    let config: schema::ConfigSchema = serde_json::from_str(json).unwrap();
+    let env = config.windows[0].environment.as_ref().unwrap();
+    assert_eq!(env.get("DJANGO_SETTINGS_MODULE").unwrap(), "my_app.settings.local");
+  }
+
+  #[test]
+  pub fn test_environment_pane_serialization() {
+    let json = r#"{
+      "session": { "name": "test", "starting_dir": null },
+      "windows": [{
+        "name": "main",
+        "starting_dir": null,
+        "panes": [
+          { "command": null, "environment": { "PGPASSWORD": "dev-pass" } },
+          { "command": null }
+        ]
+      }]
+    }"#;
+    let config: schema::ConfigSchema = serde_json::from_str(json).unwrap();
+    let env = config.windows[0].panes.as_ref().unwrap()[0]
+      .environment
+      .as_ref()
+      .unwrap();
+    assert_eq!(env.get("PGPASSWORD").unwrap(), "dev-pass");
+    assert!(
+      config.windows[0].panes.as_ref().unwrap()[1]
+        .environment
+        .is_none()
+    );
+  }
+
+  #[test]
+  pub fn test_environment_default_none() {
+    let json = r#"{
+      "session": { "name": "test", "starting_dir": null },
+      "windows": [{
+        "name": "main",
+        "starting_dir": null
+      }]
+    }"#;
+    let config: schema::ConfigSchema = serde_json::from_str(json).unwrap();
+    assert!(config.session.environment.is_none());
+    assert!(config.windows[0].environment.is_none());
+  }
+
+  #[test]
+  pub fn test_environment_extrapolated() {
+    let config = schema::ConfigSchema {
+      before_script: None,
+      session: schema::SessionSchema {
+        name: "test".into(),
+        starting_dir: None,
+        command_before: None,
+        environment: Some(
+          vec![
+            ("%current_directory_short%".to_string(), "%current_directory%".to_string()),
+            ("STATIC_KEY".to_string(), "static_value".to_string()),
+          ]
+          .into_iter()
+          .collect(),
+        ),
+      },
+      windows: vec![],
+    };
+    let args = crate::Args {
+      no_git: false,
+      config: None,
+      debug: false,
+      no_fallback: false,
+      no_attach: false,
+      verify: false,
+      populate: false,
+      completions: None,
+      path: None,
+    };
+    let result = postprocess::extrapolate(config, args).unwrap();
+    let env = result.session.environment.unwrap();
+    // Key should be replaced (e.g. current dir short name)
+    assert!(env.keys().any(|k| k != "%current_directory_short%"), "key should have been replaced");
+    assert!(!env.contains_key("%current_directory_short%"), "variable key should be replaced");
+    // Value should be replaced
+    assert!(!env.values().any(|v| v == "%current_directory%"), "variable value should be replaced");
+    // Static key/value preserved
+    assert_eq!(env.get("STATIC_KEY").unwrap(), "static_value");
   }
 
   // ── Local Project Config ──

@@ -118,6 +118,7 @@ muxrs looks for `muxrs.json` in the following order:
 - `name` (required): Name of the tmux session
 - `starting_dir` (optional): Default starting directory for windows
 - `command_before` (optional): Command to run in every pane before its specific commands (e.g., `"nvm use 20"`). Windows can override/append with their own `command_before` field
+- `environment` (optional): Object of environment variables to set for all panes (e.g., `{ "NODE_ENV": "production" }`). Windows and panes can override these.
 
 **WindowSchema:**
 
@@ -125,6 +126,7 @@ muxrs looks for `muxrs.json` in the following order:
 - `starting_dir` (optional): Starting directory for this window (overrides session default)
 - `focus` (optional): If true, selects this window after session creation (also accepts legacy key `set_active`)
 - `command_before` (optional): Per-window command to run before each pane's commands (runs after session-level `command_before`)
+- `environment` (optional): Object of environment variables for this window's panes (overrides session-level vars with the same key)
 - `panes` (optional): Array of pane configurations
 
 **PaneSchema:**
@@ -132,6 +134,7 @@ muxrs looks for `muxrs.json` in the following order:
 - `command` (optional): Array of commands to execute sequentially in the pane (e.g., `["nvim"]` or `["npm install", "npm run dev"]`)
 - `is_vertical_split` (optional): If true, split vertically; otherwise horizontal
 - `focus` (optional): If true, focuses this pane after all panes are created
+- `environment` (optional): Object of environment variables for this specific pane (overrides both session and window vars with the same key)
 
 ---
 
@@ -211,6 +214,40 @@ muxrs looks for `muxrs.json` in the following order:
   ]
 }
 ```
+
+### Environment Variables
+
+```json
+{
+  "session": {
+    "name": "my-app",
+    "starting_dir": "%selected_directory%",
+    "environment": {
+      "NODE_ENV": "development",
+      "DATABASE_URL": "postgres://localhost:5432/my_app"
+    }
+  },
+  "windows": [
+    {
+      "name": "server",
+      "environment": {
+        "NODE_ENV": "staging"
+      },
+      "panes": [
+        { "command": ["uv run ./manage.py runserver"] },
+        {
+          "command": ["psql $DATABASE_URL"],
+          "environment": {
+            "PGPASSWORD": "dev-pass"
+          }
+        }
+      ]
+    }
+  ]
+}
+```
+
+Environment variables cascade: session-level vars are set for all panes, window-level vars override session for that window's panes, and pane-level vars override both for that specific pane.
 
 ---
 

@@ -166,75 +166,23 @@ Add optional `options` and `options_after` fields at the window level (and optio
 
 ---
 
-## 10. Environment Variables
+## 10. Environment Variables — ✅ Implemented
 
-### Problem
+**Implementation**: `environment: Option<HashMap<String, String>>` on `SessionSchema`, `WindowSchema`, and `PaneSchema`. Cascade via sequential `tmux set-environment -t <session>` calls. Both keys and values support variable substitution via `process()` in `extrapolate()`. See README for usage.
 
-Users often need to set environment variables for their development environment (e.g., `DJANGO_SETTINGS_MODULE`, `NODE_ENV`, `DATABASE_URL`). Currently there's no way to define them in the config — users must set them manually or in shell rc files, which breaks reproducibility.
-
-### Proposed Config Change
-
-Add an optional `environment` field at session, window, and pane levels:
-
-```json
-{
-  "session": {
-    "name": "my-app",
-    "starting_dir": "%selected_directory%",
-    "environment": {
-      "DJANGO_SETTINGS_MODULE": "my_app.settings.local",
-      "NODE_ENV": "development",
-      "DATABASE_URL": "postgres://localhost:5432/my_app"
-    }
-  },
-  "windows": [
-    {
-      "name": "server",
-      "environment": {
-        "DJANGO_SETTINGS_MODULE": "my_app.settings.staging"
-      },
-      "panes": [
-        { "command": ["uv run ./manage.py runserver"] },
-        {
-          "command": ["psql $DATABASE_URL"],
-          "environment": {
-            "PGPASSWORD": "dev-password"
-          }
-        }
-      ]
-    }
-  ]
-}
-```
-
-### Spec
+### Spec (as implemented)
 
 - **Type**: `Option<HashMap<String, String>>` on `SessionSchema`, `WindowSchema`, and `PaneSchema`.
-- **Behavior**: Before executing commands in a pane, set the specified environment variables in that pane's shell via the tmux environment (`tmux set-environment -t session:window.pane <key> <value>`). Variables cascade: session env vars are set for all panes, window env vars override session for that window's panes, pane env vars override both for that specific pane.
-- **Variable substitution**: Both keys and values go through `process()` in `extrapolate()`, so values like `%selected_directory%/data` work.
+- **Behavior**: Session env vars set after session creation. Window env vars set before processing that window's panes (override session). Pane env vars set before sending commands to that specific pane (override both).
+- **Variable substitution**: Both keys and values go through `process()` in `extrapolate()`.
 - **Default**: `None` — no additional environment variables are set.
 
-### Implementation Notes
+### Files Modified
 
-- Add `environment: Option<HashMap<String, String>>` to `SessionSchema`, `WindowSchema`, and `PaneSchema` with `#[serde(default)]`.
-- Process through `extrapolate()` in `postprocess.rs`.
-- In `main.rs`, before sending commands to a pane, set the environment:
-
-  ```rust
-  // Set session env vars
-  for (key, value) in &config.session.environment.unwrap_or_default() {
-      tmux::command::set_environment(&config.session.name, None, key, value)?;
-  }
-  // Override with window env vars
-  for (key, value) in &window.environment.unwrap_or_default() {
-      tmux::command::set_environment(&config.session.name, Some(window_idx), key, value)?;
-  }
-  // Override with pane env vars
-  for (key, value) in &pane.environment.unwrap_or_default() {
-      tmux::command::set_environment(&config.session.name, Some(window_idx), key, value)?;
-  }
-  ```
-
-- New tmux commands needed: `tmux set-environment -t session_name [-w] key value` (for session-level, uses `-t session_name` without window; for window/pane-level, uses `-t session_name:window_idx`).
-- Tmux `set-environment` supports `-r` to mark as ready for removal.
-- Note: Environment variables set via `set-environment` are available to processes started in the session/window/pane, but **not** to already-running processes. Set env vars **before** sending commands to the pane.
+- `src/config/schema.rs` — Added `environment` field to all three schema structs
+- `src/config/postprocess.rs` — Added `process_env_vars()` helper, called in `extrapolate()`
+- `src/tmux/command.rs` — Added `set_environment()` tmux command
+- `src/tmux.rs` — Added `Session::set_environment()` method
+- `src/main.rs` — Cascade: session → window → pane level env var setting
+- `README.md` — Documented `environment` at all three levels
+- `src/config.rs` — 5 new tests (serialization, default, extrapolation)

@@ -228,6 +228,18 @@ impl Session {
     }
   }
 
+  /// Sets an environment variable in the tmux session.
+  ///
+  /// # Arguments
+  /// * `key` - The environment variable name
+  /// * `value` - The environment variable value
+  pub fn set_environment(&self, key: &str, value: &str) -> Result<(), TmuxError> {
+    match command::set_environment(&self.name, key, value) {
+      Ok(_) => Ok(()),
+      Err(e) => Err(TmuxError::UnknownError(e.to_string())),
+    }
+  }
+
   /// Applies a layout to a window in the tmux session.
   ///
   /// # Arguments
