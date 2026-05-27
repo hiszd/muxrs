@@ -47,7 +47,6 @@ Based on the available command-line arguments:
  | `--verify` | `-v` | Check the config file for validity instead of creating the session |
  | `--populate` | `-p` | Populate the config file with default values |
  | `--completions <SHELL>` | (long only) | Generate shell completions and exit (bash, zsh, fish) |
- | `--print-schema` | (long only) | Print JSON Schema for muxrs.json and exit |
  | `PATH` | (positional) | The path to the working directory |
 
 **Note on `--no-git`:** By default, muxrs looks for the git repository root to locate the config file. Use `--no-git` to disable this behavior and use the specified path or current directory directly.
@@ -252,25 +251,17 @@ Environment variables cascade: session-level vars are set for all panes, window-
 
 ### JSON Schema (IDE Autocompletion)
 
-A `muxrs-schema.json` file is included in the repository. It provides autocompletion, validation, and inline documentation for `muxrs.json` in editors like VS Code.
+A `muxrs-schema.json` file is included in the repository for IDE autocompletion and validation. When you generate a config via `--populate`, the `$schema` field is automatically included.
 
-**Option 1 — Local reference (recommended):**
-```bash
-# Copy or symlink the schema from the repo
-ln -s /path/to/muxrs/muxrs-schema.json .vscode/muxrs-schema.json
-# Then add to your muxrs.json:
-# {
-#   "$schema": "./.vscode/muxrs-schema.json",
-#   "session": { ... }
-# }
+**Manual — local reference:**
+```json
+{
+  "$schema": "./muxrs-schema.json",
+  "session": { ... }
+}
 ```
 
-**Option 2 — Generate on demand:**
-```bash
-muxrs --print-schema > muxrs-schema.json
-```
-
-**Option 3 — Remote URL (no local file needed):**
+**Manual — remote URL (no local file needed):**
 ```json
 {
   "$schema": "https://raw.githubusercontent.com/hiszd/muxrs/main/muxrs-schema.json",
@@ -278,7 +269,9 @@ muxrs --print-schema > muxrs-schema.json
 }
 ```
 
-> **Note:** `serde` ignores unknown fields by default, so the `$schema` key is simply discarded during deserialization. Adding it to your config won't cause errors.
+Configs generated with `--populate` include the remote URL automatically.
+
+> **Note:** `serde` ignores unknown fields by default, so `$schema` is silently discarded during deserialization. Adding it won't cause errors.
 
 ---
 

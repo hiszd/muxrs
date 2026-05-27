@@ -1,24 +1,26 @@
 {
+  "$schema": "https://raw.githubusercontent.com/hiszd/muxrs/main/muxrs-schema.json",
+  "before_script": null,
   "session": {
-    "name": "muxrs_rust",
+    "environment": null,
+    "name": "%selected_directory_short%",
     "starting_dir": "%selected_directory%"
   },
   "windows": [
     {
-      "name": "nvim",
-      "layout": "tiled",
       "focus": true,
+      "name": "nvim",
       "panes": [
         {
           "command": [
             "nvim"
           ]
         }
-      ]
+      ],
+      "starting_dir": null
     },
     {
-      "name": "terminal",
-      "layout": "tiled"
+      "name": "terminal"
     },
     {
       "name": "stuff",

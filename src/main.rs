@@ -92,12 +92,8 @@ pub struct Args {
   #[arg(long)]
   pub completions: Option<String>,
 
-  /// Print the JSON Schema for muxrs.json and exit.
-  ///
-  /// Useful for IDE autocompletion and validation.
-  /// Save the output to use with `$schema` in your config:
-  /// `muxrs --print-schema > muxrs-schema.json`
-  #[arg(long)]
+  /// Print the JSON Schema for muxrs.json and exit. (hidden — use `muxrs --print-schema > muxrs-schema.json`)
+  #[arg(long, hide = true)]
   pub print_schema: bool,
 
   /// Working directory path.
@@ -170,8 +166,9 @@ fn main() {
       return;
     }
     let config = config::schema::ConfigSchema::default();
-    let json = serde_json::to_string_pretty(&config).unwrap();
-    match config::utils::write_file(&args.config.unwrap(), json) {
+    let json = config::utils::inject_schema(serde_json::to_value(&config).unwrap());
+    let json_str = serde_json::to_string_pretty(&json).unwrap();
+    match config::utils::write_file(&args.config.unwrap(), json_str) {
       Ok(_) => {
         println!("Config file populated");
         return;

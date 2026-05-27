@@ -28,6 +28,16 @@ cd muxrs
 cargo build
 ```
 
+### Using just
+
+A [`justfile`](justfile) is provided with common tasks:
+
+```bash
+just build    # compile and regenerate muxrs-schema.json
+just test     # build + fmt + clippy
+just push     # test + git push
+```
+
 ### Running the Project
 
 ```bash

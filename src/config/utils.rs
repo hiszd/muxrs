@@ -1,5 +1,7 @@
 use std::io::Write;
 
+const SCHEMA_URL: &str = "https://raw.githubusercontent.com/hiszd/muxrs/main/muxrs-schema.json";
+
 /// Appends a file name or path segment to an existing path, handling slashes correctly.
 ///
 /// # Arguments
@@ -75,6 +77,20 @@ pub fn exists_file(path: &str) -> bool { matches!(std::fs::exists(path), Ok(true
 /// # Returns
 /// The file contents as a String, or an io::Error.
 pub fn read_file(path: &str) -> Result<String, std::io::Error> { std::fs::read_to_string(path) }
+
+/// Injects the `$schema` field into a config JSON value.
+///
+/// # Arguments
+/// * `json` - A serde_json::Value representing a config (must be an object)
+///
+/// # Returns
+/// The same value with `$schema` added, or the original if not an object.
+pub fn inject_schema(mut json: serde_json::Value) -> serde_json::Value {
+  if let Some(obj) = json.as_object_mut() {
+    obj.insert("$schema".to_string(), serde_json::Value::String(SCHEMA_URL.to_string()));
+  }
+  json
+}
 
 /// Writes a string to a file, creating parent directories if needed.
 ///

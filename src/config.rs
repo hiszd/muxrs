@@ -314,8 +314,8 @@ pub fn get_config(args: crate::Args) -> Result<schema::ConfigSchema, ConfigError
             backup_path
           );
           let config = schema::ConfigSchema::default();
-          let json = serde_json::to_string_pretty(&config).unwrap();
-          write_file(&backup_path, json).unwrap();
+          let json = utils::inject_schema(serde_json::to_value(&config).unwrap());
+          write_file(&backup_path, serde_json::to_string_pretty(&json).unwrap()).unwrap();
           println!("Using config file: {}", &backup_path);
           let config = postprocess::extrapolate(config, args.clone())
             .map_err(|e| ConfigError::ExtrapolationFailed(e.to_string()))?;
