@@ -450,4 +450,271 @@ mod tests {
       _ => panic!("Expected GitWithoutPath"),
     }
   }
+
+  // ── Window Index Validation & Resolution ──
+
+  fn make_win(name: &str, idx: Option<usize>) -> schema::WindowSchema {
+    schema::WindowSchema {
+      name: name.to_string(),
+      starting_dir: None,
+      set_active: None,
+      index: idx,
+      layout: None,
+      panes: None,
+    }
+  }
+
+  #[test]
+  pub fn test_window_index_validation_valid() {
+    let windows = vec![make_win("w1", Some(0)), make_win("w2", Some(5)), make_win("w3", None)];
+    assert!(validate_window_indices(&windows).is_ok());
+  }
+
+  #[test]
+  pub fn test_window_index_validation_duplicate() {
+    let windows = vec![make_win("w1", Some(3)), make_win("w2", Some(3))];
+    let err = validate_window_indices(&windows).unwrap_err();
+    assert!(format!("{:?}", err).contains("Duplicate"));
+  }
+
+  #[test]
+  pub fn test_window_index_validation_exceeds_max() {
+    let windows = vec![make_win("w1", Some(1001))];
+    let err = validate_window_indices(&windows).unwrap_err();
+    assert!(format!("{:?}", err).contains("exceeds"));
+  }
+
+  #[test]
+  pub fn test_window_index_validation_boundary() {
+    let windows = vec![make_win("w1", Some(1000))];
+    assert!(validate_window_indices(&windows).is_ok());
+  }
+
+  #[test]
+  pub fn test_resolve_window_indices_preserves_explicit() {
+    let mut windows = vec![make_win("w1", Some(10)), make_win("w2", Some(20))];
+    resolve_window_indices(&mut windows, 0).unwrap();
+    assert_eq!(windows[0].index, Some(10));
+    assert_eq!(windows[1].index, Some(20));
+  }
+
+  #[test]
+  pub fn test_resolve_window_indices_assigns_none() {
+    let mut windows = vec![make_win("w1", None), make_win("w2", Some(0)), make_win("w3", None)];
+    resolve_window_indices(&mut windows, 0).unwrap();
+    // w1 gets index 1 (0 is taken by w2)
+    assert_eq!(windows[0].index, Some(1));
+    assert_eq!(windows[1].index, Some(0));
+    // w3 gets index 2 (next free after 1)
+    assert_eq!(windows[2].index, Some(2));
+  }
+
+  // ── Window Layout Serialization ──
+
+  #[test]
+  pub fn test_window_layout_serialization() {
+    let json = r#"{
+      "session": { "name": "test", "starting_dir": null },
+      "windows": [{
+        "name": "main",
+        "starting_dir": null,
+        "layout": "main-vertical",
+        "panes": [{"command": ["top"]}]
+      }]
+    }"#;
+    let config: schema::ConfigSchema = serde_json::from_str(json).unwrap();
+    assert_eq!(config.windows[0].layout.as_deref(), Some("main-vertical"));
+
+    let serialized = serde_json::to_string(&config).unwrap();
+    let deserialized: schema::ConfigSchema = serde_json::from_str(&serialized).unwrap();
+    assert_eq!(deserialized.windows[0].layout.as_deref(), Some("main-vertical"));
+  }
+
+  #[test]
+  pub fn test_window_layout_default_none() {
+    let json = r#"{
+      "session": { "name": "test", "starting_dir": null },
+      "windows": [{
+        "name": "main",
+        "starting_dir": null
+      }]
+    }"#;
+    let config: schema::ConfigSchema = serde_json::from_str(json).unwrap();
+    assert!(config.windows[0].layout.is_none());
+  }
+
+  // ── Multi-Command Panes & Variable Extrapolation ──
+
+  #[test]
+  pub fn test_pane_commands_extrapolated() {
+    let config = schema::ConfigSchema {
+      session: schema::SessionSchema {
+        name: "test".into(),
+        starting_dir: None,
+      },
+      windows: vec![schema::WindowSchema {
+        name: "test".into(),
+        starting_dir: None,
+        set_active: None,
+        index: None,
+        layout: None,
+        panes: Some(vec![schema::PaneSchema {
+          command: Some(vec!["%current_directory_short%".to_string()]),
+          is_vertical_split: None,
+        }]),
+      }],
+    };
+    let args = crate::Args {
+      no_git: false,
+      config: None,
+      debug: false,
+      no_fallback: false,
+      no_attach: false,
+      verify: false,
+      populate: false,
+      path: None,
+    };
+    let result = postprocess::extrapolate(config, args).unwrap();
+    let cmd = result.windows[0].panes.as_ref().unwrap()[0]
+      .command
+      .as_ref()
+      .unwrap()[0]
+      .clone();
+    assert_ne!(cmd, "%current_directory_short%");
+    assert!(!cmd.contains('%'), "variable should have been replaced, got: {}", cmd);
+  }
+
+  #[test]
+  pub fn test_multi_command_panes_serialization() {
+    let json = r#"{
+      "session": { "name": "test", "starting_dir": null },
+      "windows": [{
+        "name": "dev",
+        "starting_dir": null,
+        "panes": [{"command": ["npm install", "npm run dev"]}]
+      }]
+    }"#;
+    let config: schema::ConfigSchema = serde_json::from_str(json).unwrap();
+    let commands = config.windows[0].panes.as_ref().unwrap()[0]
+      .command
+      .as_ref()
+      .unwrap();
+    assert_eq!(commands.len(), 2);
+    assert_eq!(commands[0], "npm install");
+    assert_eq!(commands[1], "npm run dev");
+
+    let serialized = serde_json::to_string(&config).unwrap();
+    let deserialized: schema::ConfigSchema = serde_json::from_str(&serialized).unwrap();
+    let cmds = deserialized.windows[0].panes.as_ref().unwrap()[0]
+      .command
+      .as_ref()
+      .unwrap();
+    assert_eq!(cmds[0], "npm install");
+  }
+
+  #[test]
+  pub fn test_pane_command_optional() {
+    let json = r#"{
+      "session": { "name": "test", "starting_dir": null },
+      "windows": [{
+        "name": "shell",
+        "starting_dir": null,
+        "panes": [{"command": null}]
+      }]
+    }"#;
+    let config: schema::ConfigSchema = serde_json::from_str(json).unwrap();
+    assert!(
+      config.windows[0].panes.as_ref().unwrap()[0]
+        .command
+        .is_none()
+    );
+  }
+
+  // ── Local Project Config ──
+
+  #[test]
+  pub fn test_local_config_loads_with_path() {
+    let dir = std::env::temp_dir().join(format!("muxrs-test-path-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let config_path = dir.join("muxrs.json");
+    let json = r#"{
+      "session": { "name": "local-test-session", "starting_dir": null },
+      "windows": []
+    }"#;
+    std::fs::write(&config_path, json).unwrap();
+
+    let args = crate::Args {
+      no_git: true,
+      config: None,
+      debug: false,
+      no_fallback: true,
+      no_attach: false,
+      verify: false,
+      populate: false,
+      path: Some(dir.to_string_lossy().to_string()),
+    };
+    let config = get_config(args).unwrap();
+    assert_eq!(config.session.name, "local-test-session");
+
+    let _ = std::fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  pub fn test_config_flag_still_wins() {
+    let dir_a = std::env::temp_dir().join(format!("muxrs-test-a-{}", std::process::id()));
+    let dir_b = std::env::temp_dir().join(format!("muxrs-test-b-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir_a);
+    let _ = std::fs::create_dir_all(&dir_b);
+
+    let local_json = r#"{
+      "session": { "name": "local-config", "starting_dir": null },
+      "windows": []
+    }"#;
+    let explicit_json = r#"{
+      "session": { "name": "explicit-config", "starting_dir": null },
+      "windows": []
+    }"#;
+    std::fs::write(dir_a.join("muxrs.json"), local_json).unwrap();
+    std::fs::write(dir_b.join("muxrs.json"), explicit_json).unwrap();
+
+    let args = crate::Args {
+      no_git: true,
+      config: Some(dir_b.join("muxrs.json").to_string_lossy().to_string()),
+      debug: false,
+      no_fallback: true,
+      no_attach: false,
+      verify: false,
+      populate: false,
+      path: Some(dir_a.to_string_lossy().to_string()),
+    };
+    let config = get_config(args).unwrap();
+    assert_eq!(config.session.name, "explicit-config");
+
+    let _ = std::fs::remove_dir_all(&dir_a);
+    let _ = std::fs::remove_dir_all(&dir_b);
+  }
+
+  #[test]
+  pub fn test_local_config_not_found() {
+    let dir = std::env::temp_dir().join(format!("muxrs-test-empty-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+
+    let args = crate::Args {
+      no_git: true,
+      config: None,
+      debug: false,
+      no_fallback: true,
+      no_attach: false,
+      verify: false,
+      populate: false,
+      path: Some(dir.to_string_lossy().to_string()),
+    };
+    match get_config(args) {
+      Err(ConfigError::ConfigNotFound) => (),
+      Err(e) => panic!("Expected ConfigNotFound, got: {:?}", e),
+      Ok(_) => panic!("Expected error, got Ok"),
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+  }
 }
