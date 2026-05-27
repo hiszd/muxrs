@@ -9,3 +9,6 @@ test: build
 
 push: test
 	git push origin main
+
+install: test
+  cargo install --path .
