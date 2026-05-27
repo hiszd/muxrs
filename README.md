@@ -99,7 +99,7 @@ muxrs looks for `muxrs.json` in the following order:
     {
       "name": "window_name",
       "starting_dir": "/optional/window/directory",
-      "set_active": true,
+      "focus": true,
       "panes": [
         {
           "command": ["nvim"],
@@ -123,7 +123,7 @@ muxrs looks for `muxrs.json` in the following order:
 
 - `name` (required): Name of the window
 - `starting_dir` (optional): Starting directory for this window (overrides session default)
-- `set_active` (optional): If true, selects this window after session creation
+- `focus` (optional): If true, selects this window after session creation (also accepts legacy key `set_active`)
 - `command_before` (optional): Per-window command to run before each pane's commands (runs after session-level `command_before`)
 - `panes` (optional): Array of pane configurations
 
@@ -131,6 +131,7 @@ muxrs looks for `muxrs.json` in the following order:
 
 - `command` (optional): Array of commands to execute sequentially in the pane (e.g., `["nvim"]` or `["npm install", "npm run dev"]`)
 - `is_vertical_split` (optional): If true, split vertically; otherwise horizontal
+- `focus` (optional): If true, focuses this pane after all panes are created
 
 ---
 
@@ -197,7 +198,7 @@ muxrs looks for `muxrs.json` in the following order:
   "windows": [
     {
       "name": "editor",
-      "set_active": true,
+      "focus": true,
       "panes": [{ "command": "nvim" }]
     },
     {
@@ -227,25 +228,26 @@ When no config file is found and fallback is enabled, muxrs automatically create
     {
       "name": "nvim",
       "starting_dir": null,
-      "set_active": true,
+      "focus": true,
       "panes": [
         {
           "command": ["nvim"],
-          "is_vertical_split": null
+          "is_vertical_split": null,
+          "focus": null
         }
       ]
     },
     {
       "name": "terminal",
       "starting_dir": null,
-      "set_active": null,
+      "focus": null,
       "panes": null
     }
   ]
 }
 ```
 
-This creates a session named after your current directory with two windows: an nvim editor (set as active) and a terminal.
+This creates a session named after your current directory with two windows: an nvim editor (focused) and a terminal.
 
 ---
 

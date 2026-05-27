@@ -160,45 +160,9 @@ Add optional `options` and `options_after` fields at the window level (and optio
 
 ---
 
-## 9. Per-Pane Focus
+## 9. Per-Pane Focus — ✅ Implemented
 
-### Problem
-
-Currently, `set_active` on a window selects that window after session creation, but there's no way to focus a specific pane within a window. If a user has a multi-pane layout (e.g., editor + terminal + tests), they must manually navigate to the desired pane after session creation.
-
-### Proposed Config Change
-
-Add an optional `focus` field to `PaneSchema`:
-
-```json
-{
-  "windows": [
-    {
-      "name": "dev",
-      "layout": "main-vertical",
-      "panes": [
-        { "command": ["nvim"], "focus": true },
-        { "command": ["npm run dev"] },
-        { "command": ["tail -f logs/app.log"] }
-      ]
-    }
-  ]
-}
-```
-
-### Spec
-
-- **Type**: `Option<bool>` on `PaneSchema`.
-- **Behavior**: If `focus: true` on a pane, after all pane commands and layout for that window are applied, select that pane via `tmux select-pane -t session:window.pane_index`.
-- **Precedence**: Only one pane per window can be focused. If multiple panes have `focus: true`, the last one wins (or first — document whichever).
-- **Default**: `None` / `false` — pane is not explicitly selected; tmux defaults to the first pane.
-
-### Implementation Notes
-
-- Add `focus: Option<bool>` to `PaneSchema` in `src/config/schema.rs` with `#[serde(default)]`.
-- In `main.rs`, after the pane loop and layout application for each window, iterate panes and call `tmux select-pane` for the one with `focus: true`.
-- Pane indices in tmux are 0-based by default (affected by `pane-base-index`). Query at session creation time or use relative indexing.
-- Alternative: track the pane index during creation (first pane = 0, each split increments).
+**Implementation**: `pane.focus` on `PaneSchema` + `window.focus` (renamed from `set_active` with backward compat alias). See README for usage.
 
 ---
 

@@ -216,6 +216,18 @@ impl Session {
     }
   }
 
+  /// Selects/focuses a specific pane in a window.
+  ///
+  /// # Arguments
+  /// * `window` - The window schema containing the window name
+  /// * `pane_index` - The pane index to select (0-based)
+  pub fn select_pane(&self, window: &WindowSchema, pane_index: usize) -> Result<(), TmuxError> {
+    match command::select_pane(&self.name, &window.name, pane_index) {
+      Ok(_) => Ok(()),
+      Err(e) => Err(TmuxError::UnknownError(e.to_string())),
+    }
+  }
+
   /// Applies a layout to a window in the tmux session.
   ///
   /// # Arguments

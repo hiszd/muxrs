@@ -117,7 +117,7 @@ pub fn extrapolate(
                 })
                 .transpose()?
             },
-            set_active: w.set_active,
+            focus: w.focus,
             index: w.index,
             layout: w.layout.clone(),
             command_before: w
@@ -145,6 +145,7 @@ pub fn extrapolate(
                     Ok(PaneSchema {
                       command,
                       is_vertical_split: p.is_vertical_split,
+                      focus: p.focus,
                     })
                   })
                   .collect::<Result<Vec<_>, _>>()

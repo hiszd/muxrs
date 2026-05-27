@@ -461,7 +461,7 @@ mod tests {
     schema::WindowSchema {
       name: name.to_string(),
       starting_dir: None,
-      set_active: None,
+      focus: None,
       index: idx,
       layout: None,
       command_before: None,
@@ -562,13 +562,14 @@ mod tests {
       windows: vec![schema::WindowSchema {
         name: "test".into(),
         starting_dir: None,
-        set_active: None,
+        focus: None,
         index: None,
         layout: None,
         command_before: None,
         panes: Some(vec![schema::PaneSchema {
           command: Some(vec!["%current_directory_short%".to_string()]),
           is_vertical_split: None,
+          focus: None,
         }]),
       }],
     };
@@ -725,6 +726,85 @@ mod tests {
       deserialized.windows[0].command_before.as_deref(),
       Some("cd server && source .venv/bin/activate")
     );
+  }
+
+  // ── Focus (Window + Pane) ──
+
+  #[test]
+  pub fn test_window_focus_serialization() {
+    let json = r#"{
+      "session": { "name": "test", "starting_dir": null },
+      "windows": [{
+        "name": "main",
+        "starting_dir": null,
+        "focus": true
+      }]
+    }"#;
+    let config: schema::ConfigSchema = serde_json::from_str(json).unwrap();
+    assert_eq!(config.windows[0].focus, Some(true));
+
+    let serialized = serde_json::to_string(&config).unwrap();
+    let deserialized: schema::ConfigSchema = serde_json::from_str(&serialized).unwrap();
+    assert_eq!(deserialized.windows[0].focus, Some(true));
+  }
+
+  #[test]
+  pub fn test_window_focus_default_none() {
+    let json = r#"{
+      "session": { "name": "test", "starting_dir": null },
+      "windows": [{
+        "name": "main",
+        "starting_dir": null
+      }]
+    }"#;
+    let config: schema::ConfigSchema = serde_json::from_str(json).unwrap();
+    assert!(config.windows[0].focus.is_none());
+  }
+
+  #[test]
+  pub fn test_set_active_alias_compat() {
+    let json = r#"{
+      "session": { "name": "test", "starting_dir": null },
+      "windows": [{
+        "name": "main",
+        "starting_dir": null,
+        "set_active": true
+      }]
+    }"#;
+    let config: schema::ConfigSchema = serde_json::from_str(json).unwrap();
+    assert_eq!(config.windows[0].focus, Some(true));
+  }
+
+  #[test]
+  pub fn test_pane_focus_serialization() {
+    let json = r#"{
+      "session": { "name": "test", "starting_dir": null },
+      "windows": [{
+        "name": "main",
+        "starting_dir": null,
+        "panes": [
+          { "command": null, "focus": true },
+          { "command": null }
+        ]
+      }]
+    }"#;
+    let config: schema::ConfigSchema = serde_json::from_str(json).unwrap();
+    assert_eq!(config.windows[0].panes.as_ref().unwrap()[0].focus, Some(true));
+    assert!(config.windows[0].panes.as_ref().unwrap()[1].focus.is_none());
+  }
+
+  #[test]
+  pub fn test_pane_focus_default_none() {
+    let json = r#"{
+      "session": { "name": "test", "starting_dir": null },
+      "windows": [{
+        "name": "main",
+        "starting_dir": null,
+        "panes": [{ "command": null }]
+      }]
+    }"#;
+    let config: schema::ConfigSchema = serde_json::from_str(json).unwrap();
+    assert!(config.windows[0].panes.as_ref().unwrap()[0].focus.is_none());
   }
 
   // ── Before-Script Hook ──

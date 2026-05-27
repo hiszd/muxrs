@@ -286,6 +286,7 @@ fn main() {
         }
       }
     }
+    let mut focused_pane: Option<usize> = None;
     if window.panes.is_some() {
       for (j, pane) in window.panes.clone().unwrap().iter().enumerate() {
         // NOTE: Handle the default pane and execute the command in that pane first
@@ -303,6 +304,18 @@ fn main() {
               tracing::error!("{:?}", e.to_string());
               return;
             }
+          }
+        }
+        // Track pane focus
+        if pane.focus == Some(true) {
+          if focused_pane.is_none() {
+            focused_pane = Some(j);
+          } else if let Some(first) = focused_pane {
+            tracing::warn!(
+              "Multiple panes set to focused in window '{}'; using pane {}",
+              window.name,
+              first
+            );
           }
         }
         // NOTE: Execute command_before cascade: session → window → pane commands
@@ -355,7 +368,18 @@ fn main() {
         }
       }
     }
-    if let Some(true) = window.set_active {
+    // Select focused pane if specified
+    if let Some(pane_idx) = focused_pane {
+      match session.select_pane(window, pane_idx) {
+        Ok(_) => {
+          tracing::info!("Focused pane {} in window '{}'", pane_idx, window.name);
+        }
+        Err(e) => {
+          tracing::error!("Failed to focus pane: {:?}", e);
+        }
+      }
+    }
+    if let Some(true) = window.focus {
       active_windows.push(window.clone());
     }
   }
@@ -402,13 +426,14 @@ mod tests {
       vec![WindowSchema {
         name: "nvim".to_string(),
         starting_dir: Some("/etc/nothing".to_string()),
-        set_active: None,
+        focus: None,
         index: None,
         layout: None,
         command_before: None,
         panes: Some(vec![PaneSchema {
           command: Some(vec!["nvim".to_string()]),
           is_vertical_split: None,
+          focus: None,
         }]),
       }],
     );

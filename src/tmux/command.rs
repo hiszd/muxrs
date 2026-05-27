@@ -312,6 +312,30 @@ pub fn respawn_window(
   }
 }
 
+/// Selects/focuses a specific pane in a window.
+///
+/// # Arguments
+/// * `session_name` - The session name
+/// * `window_name` - The window name
+/// * `pane_index` - The pane index to select
+// tmux select-pane -t {session}:{window}.{pane_index}
+#[allow(dead_code)]
+pub fn select_pane(
+  session_name: &str,
+  window_name: &str,
+  pane_index: usize,
+) -> Result<(), TmuxCommandError> {
+  match Command::new("tmux")
+    .arg("select-pane")
+    .arg("-t")
+    .arg(format!("{}:{}.{}", session_name, window_name, pane_index))
+    .output()
+  {
+    Ok(_) => Ok(()),
+    Err(e) => Err(TmuxCommandError::UnknownError(e.to_string())),
+  }
+}
+
 /* **********************************************
 *                Pane Commands
 ********************************************** */

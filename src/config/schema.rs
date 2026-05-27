@@ -47,19 +47,20 @@ impl Default for ConfigSchema {
         WindowSchema {
           name: "nvim".to_string(),
           starting_dir: None,
-          set_active: Some(true),
+          focus: Some(true),
           index: None,
           layout: None,
           command_before: None,
           panes: Some(vec![PaneSchema {
             command: Some(vec!["nvim".to_string()]),
             is_vertical_split: None,
+            focus: None,
           }]),
         },
         WindowSchema {
           name: "terminal".to_string(),
           starting_dir: None,
-          set_active: None,
+          focus: None,
           index: None,
           layout: None,
           command_before: None,
@@ -93,7 +94,9 @@ pub struct WindowSchema {
   /// Starting directory for this window. If None, uses session's starting_dir.
   pub starting_dir: Option<String>,
   /// If true, this window will be selected/activated after session creation.
-  pub set_active: Option<bool>,
+  /// Also accepts the legacy key `set_active` for backward compatibility.
+  #[serde(alias = "set_active")]
+  pub focus: Option<bool>,
   /// Custom tmux window index (optional). Must be unique across all windows.
   /// Reasonable value < 1000. If None, auto-assigns based on position + base_index.
   pub index: Option<usize>,
@@ -120,4 +123,8 @@ pub struct PaneSchema {
   pub command: Option<Vec<String>>,
   /// If true, split vertically; if false or None, split horizontally.
   pub is_vertical_split: Option<bool>, // dictates split direction [9]
+  /// If true, this pane will be focused/selected after all panes are created.
+  /// Only one pane per window can be focused; the first one wins if multiple are set.
+  #[serde(default)]
+  pub focus: Option<bool>,
 }
