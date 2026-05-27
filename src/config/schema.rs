@@ -31,7 +31,7 @@ impl Default for ConfigSchema {
       session: SessionSchema {
         name: "%selected_directory_short%".to_string(),
         starting_dir: Some("%selected_directory%".to_string()),
-        pre_window: None,
+        command_before: None,
       },
       windows: vec![
         WindowSchema {
@@ -40,6 +40,7 @@ impl Default for ConfigSchema {
           set_active: Some(true),
           index: None,
           layout: None,
+          command_before: None,
           panes: Some(vec![PaneSchema {
             command: Some(vec!["nvim".to_string()]),
             is_vertical_split: None,
@@ -51,6 +52,7 @@ impl Default for ConfigSchema {
           set_active: None,
           index: None,
           layout: None,
+          command_before: None,
           panes: None,
         },
       ],
@@ -68,8 +70,9 @@ pub struct SessionSchema {
   /// Command to run in every pane before its specific commands.
   /// Useful for version managers (nvm, rbenv), activating virtualenvs, etc.
   /// Supports variable substitution (e.g. `%selected_directory%`).
+  /// Windows can override/append with their own `command_before`.
   #[serde(default)]
-  pub pre_window: Option<String>,
+  pub command_before: Option<String>,
 }
 
 /// Defines a window within a tmux session.
@@ -90,6 +93,11 @@ pub struct WindowSchema {
   pub layout: Option<String>,
   /// List of panes to create in this window. Each pane can run a command.
   /// Defaults to None (single pane with no command).
+  /// Per-window command to run before pane commands.
+  /// Runs after the session-level `command_before` (if set) and before
+  /// each pane's commands. Supports variable substitution.
+  #[serde(default)]
+  pub command_before: Option<String>,
   #[serde(default)]
   pub panes: Option<Vec<PaneSchema>>,
 }

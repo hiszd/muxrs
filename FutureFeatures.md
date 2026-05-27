@@ -1,6 +1,6 @@
 # Future Features
 
-This document outlines features that would improve muxrs, inspired by feature gaps identified when comparing with tmuxinator.
+This document outlines features that would improve muxrs, inspired by feature gaps identified when comparing with tmuxinator and tmuxp.
 
 ---
 
@@ -68,63 +68,9 @@ Now checks for `./muxrs.json` (or `[PATH]/muxrs.json`) before falling through to
 
 ---
 
-## 4. Pre-Window Command — ✅ Implemented
+## 4. Pre-Window Command (`command_before`) — ✅ Implemented
 
-### Problem
-
-When using language version managers (rbenv, nvm, pyenv), virtual environments, or setting environment variables, the same command often needs to run in every pane of a window (e.g., `nvm use 20` or `source .venv/bin/activate`). Currently, users must repeat these in every pane's `command` field, which is verbose and error-prone.
-
-### Proposed Config Change
-
-Add optional `pre_window` field at the session level:
-
-```json
-{
-  "session": {
-    "name": "my-project",
-    "starting_dir": "~/project",
-    "pre_window": "nvm use 20"
-  },
-  "windows": [
-    {
-      "name": "editor",
-      "panes": [
-        { "command": "nvim" },
-        { "command": "npm test -- --watch" }
-      ]
-    }
-  ]
-}
-```
-
-This would send `nvm use 20` to each pane before `nvim` or `npm test` is executed.
-
-### Spec
-
-- **Type**: `Option<String>` on `SessionSchema`.
-- **Behavior**: Before sending any pane's `command`, send the `pre_window` command to that pane. It runs for **every** pane in **every** window.
-- **Scope**: Session-level only (not per-window). Keeps it simple. User can use `&&` chaining if a per-window variant is needed.
-- **Variable substitution**: The `pre_window` value goes through `process()` in `extrapolate()`, so variables like `%selected_directory%` work.
-- **Default**: `None` — no pre-command is sent.
-
-### Implementation Notes
-
-- Add `pre_window: Option<String>` to `SessionSchema` in `src/config/schema.rs`.
-- In `src/config/postprocess.rs`, process `session.pre_window` through `process()` in `extrapolate()`.
-- In `main.rs`, in the pane command loop (around line 277), before sending `pane.command`, check if `config.session.pre_window` is `Some` and send it first:
-
-  ```rust
-  // Before pane command
-  if let Some(pre) = &config.session.pre_window {
-      session.send_keys(window, pre, Some(j))?;
-  }
-  // Then send pane command
-  if let Some(cmd_spec) = &pane.command {
-      ...
-  }
-  ```
-
-- Note: This means for each pane in each window, the `pre_window` command runs before the pane's specific commands.
+**Implementation**: `session.command_before` and `window.command_before` fields on the respective schema structs. See README for config docs.
 
 ---
 
@@ -192,3 +138,247 @@ source <(muxrs --completions bash)
 
 - Add `clap_complete` dependency to `Cargo.toml` (it's developed alongside clap).
 - Pre-generated scripts in `completions/` can be sourced directly by users who don't want to run the binary just for completions.
+
+---
+
+## 6. Per-Window Pre-Command (`command_before`) — ✅ Implemented
+
+**Implementation**: Both `session.command_before` and `window.command_before` are implemented. Execution order per pane: `session.command_before` → `window.command_before` → `pane.command[0]` ... `pane.command[N]`. Both are independently optional.
+
+---
+
+## 7. Before-Script Hook (`before_script`)
+
+### Problem
+
+Some projects require setup before the tmux session can be built: cloning repos, installing dependencies, creating virtualenvs, running database migrations. Currently users must do this manually before running `muxrs`, or hack it into pane commands (which runs inside tmux, not before session creation).
+
+### Proposed Config Change
+
+Add an optional `before_script` field to `ConfigSchema` (session-level):
+
+```json
+{
+  "session": {
+    "name": "my-project",
+    "starting_dir": "%selected_directory%"
+  },
+  "windows": [...],
+  "before_script": "./scripts/setup.sh"
+}
+```
+
+### Spec
+
+- **Type**: `Option<String>` on `ConfigSchema` (not `SessionSchema` — it runs before any tmux interaction).
+- **Behavior**: Before creating or attaching to any tmux session, run the specified command via `std::process::Command`. If the command exits with a non-zero status code, abort session creation and print the error. If it exits 0, proceed normally.
+- **Working directory**: The resolved session `starting_dir` (or current directory if None).
+- **Variable substitution**: The `before_script` value goes through `process()` in `extrapolate()`, so `%selected_directory%` works.
+- **Default**: `None` — no script is run.
+
+### Implementation Notes
+
+- Add `before_script: Option<String>` to `ConfigSchema` in `src/config/schema.rs` with `#[serde(default)]`.
+- Process in `extrapolate()` (output goes to processed config, not a struct field — or keep it on `ConfigSchema` and process separately).
+- In `main.rs`, after config loading/validation but before session creation/attach, execute:
+
+  ```rust
+  if let Some(script) = &config.before_script {
+      let status = std::process::Command::new("sh")
+          .arg("-c")
+          .arg(script)
+          .status()
+          .map_err(|e| format!("Failed to execute before_script: {}", e))?;
+      if !status.success() {
+          eprintln!("before_script failed with exit code: {:?}", status.code());
+          return;
+      }
+  }
+  ```
+
+- Note: The `before_script` runs every time `muxrs` is invoked, including when attaching to an existing session. Users should make their scripts idempotent.
+
+---
+
+## 8. Tmux Options Support (`options` / `options_after`)
+
+### Problem
+
+Users have no way to set tmux window or session options from the config. Features like `synchronize-panes` (typing in all panes simultaneously), `automatic-rename`, `remain-on-exit`, and `main-pane-height` require manual `tmux set-option` commands after session creation. This breaks the "reproducible environment" promise.
+
+### Proposed Config Change
+
+Add optional `options` and `options_after` fields at the window level (and optionally session/server level):
+
+```json
+{
+  "session": {
+    "name": "dev-session",
+    "options": {
+      "default-shell": "/bin/bash"
+    }
+  },
+  "windows": [
+    {
+      "name": "logs",
+      "panes": [
+        { "command": ["tail -f /var/log/syslog"] },
+        { "command": ["htop"] }
+      ],
+      "options": {
+        "automatic-rename": false
+      },
+      "options_after": {
+        "synchronize-panes": true
+      }
+    }
+  ]
+}
+```
+
+### Spec
+
+- **Types**:
+  - `options`: `Option<HashMap<String, StringOrBool>>` on `SessionSchema` and `WindowSchema`. Applied before pane creation.
+  - `options_after`: `Option<HashMap<String, StringOrBool>>` on `WindowSchema`. Applied after all pane commands are sent.
+  - `global_options`: `Option<HashMap<String, StringOrBool>>` on `SessionSchema`. Server-wide options, applied once.
+- **Behavior**:
+  - `session.global_options`: Run `tmux set-option -g <key> <value>` before anything else.
+  - `session.options`: Run `tmux set-option -t <session> <key> <value>` after session creation.
+  - `window.options`: Run `tmux set-window-option -t <session>:<window> <key> <value>` after window creation (before pane splits).
+  - `window.options_after`: Run `tmux set-window-option -t <session>:<window> <key> <value>` after all pane commands and layout are applied.
+- **Value types**: Strings (e.g., `"main-pane-height": "67%"`) and booleans (e.g., `"synchronize-panes": true`) both need to serialize correctly. Use `serde_json::Value` or a custom enum.
+- **Default**: `None` — no options are set.
+
+### Implementation Notes
+
+- Add `global_options`, `options`, `options_after` fields to the relevant schema structs. Use `serde_json::Value` for values to accept both strings and booleans, or define a custom enum.
+- Tmux CLI mapping:
+  ```rust
+  fn set_option(session: &str, key: &str, value: &serde_json::Value) { ... }
+  fn set_window_option(session: &str, window: usize, key: &str, value: &serde_json::Value) { ... }
+  ```
+- For boolean values, tmux expects `on`/`off` (not `true`/`false`). Convert in the tmux command layer.
+- Order of operations per window:
+  1. `set-window-option` for `window.options`
+  2. Create panes
+  3. Send commands (`session.command_before`, `window.command_before`, `pane.command`)
+  4. Apply layout
+  5. `set-window-option` for `window.options_after`
+
+---
+
+## 9. Per-Pane Focus
+
+### Problem
+
+Currently, `set_active` on a window selects that window after session creation, but there's no way to focus a specific pane within a window. If a user has a multi-pane layout (e.g., editor + terminal + tests), they must manually navigate to the desired pane after session creation.
+
+### Proposed Config Change
+
+Add an optional `focus` field to `PaneSchema`:
+
+```json
+{
+  "windows": [
+    {
+      "name": "dev",
+      "layout": "main-vertical",
+      "panes": [
+        { "command": ["nvim"], "focus": true },
+        { "command": ["npm run dev"] },
+        { "command": ["tail -f logs/app.log"] }
+      ]
+    }
+  ]
+}
+```
+
+### Spec
+
+- **Type**: `Option<bool>` on `PaneSchema`.
+- **Behavior**: If `focus: true` on a pane, after all pane commands and layout for that window are applied, select that pane via `tmux select-pane -t session:window.pane_index`.
+- **Precedence**: Only one pane per window can be focused. If multiple panes have `focus: true`, the last one wins (or first — document whichever).
+- **Default**: `None` / `false` — pane is not explicitly selected; tmux defaults to the first pane.
+
+### Implementation Notes
+
+- Add `focus: Option<bool>` to `PaneSchema` in `src/config/schema.rs` with `#[serde(default)]`.
+- In `main.rs`, after the pane loop and layout application for each window, iterate panes and call `tmux select-pane` for the one with `focus: true`.
+- Pane indices in tmux are 0-based by default (affected by `pane-base-index`). Query at session creation time or use relative indexing.
+- Alternative: track the pane index during creation (first pane = 0, each split increments).
+
+---
+
+## 10. Environment Variables
+
+### Problem
+
+Users often need to set environment variables for their development environment (e.g., `DJANGO_SETTINGS_MODULE`, `NODE_ENV`, `DATABASE_URL`). Currently there's no way to define them in the config — users must set them manually or in shell rc files, which breaks reproducibility.
+
+### Proposed Config Change
+
+Add an optional `environment` field at session, window, and pane levels:
+
+```json
+{
+  "session": {
+    "name": "my-app",
+    "starting_dir": "%selected_directory%",
+    "environment": {
+      "DJANGO_SETTINGS_MODULE": "my_app.settings.local",
+      "NODE_ENV": "development",
+      "DATABASE_URL": "postgres://localhost:5432/my_app"
+    }
+  },
+  "windows": [
+    {
+      "name": "server",
+      "environment": {
+        "DJANGO_SETTINGS_MODULE": "my_app.settings.staging"
+      },
+      "panes": [
+        { "command": ["uv run ./manage.py runserver"] },
+        {
+          "command": ["psql $DATABASE_URL"],
+          "environment": {
+            "PGPASSWORD": "dev-password"
+          }
+        }
+      ]
+    }
+  ]
+}
+```
+
+### Spec
+
+- **Type**: `Option<HashMap<String, String>>` on `SessionSchema`, `WindowSchema`, and `PaneSchema`.
+- **Behavior**: Before executing commands in a pane, set the specified environment variables in that pane's shell via the tmux environment (`tmux set-environment -t session:window.pane <key> <value>`). Variables cascade: session env vars are set for all panes, window env vars override session for that window's panes, pane env vars override both for that specific pane.
+- **Variable substitution**: Both keys and values go through `process()` in `extrapolate()`, so values like `%selected_directory%/data` work.
+- **Default**: `None` — no additional environment variables are set.
+
+### Implementation Notes
+
+- Add `environment: Option<HashMap<String, String>>` to `SessionSchema`, `WindowSchema`, and `PaneSchema` with `#[serde(default)]`.
+- Process through `extrapolate()` in `postprocess.rs`.
+- In `main.rs`, before sending commands to a pane, set the environment:
+
+  ```rust
+  // Set session env vars
+  for (key, value) in &config.session.environment.unwrap_or_default() {
+      tmux::command::set_environment(&config.session.name, None, key, value)?;
+  }
+  // Override with window env vars
+  for (key, value) in &window.environment.unwrap_or_default() {
+      tmux::command::set_environment(&config.session.name, Some(window_idx), key, value)?;
+  }
+  // Override with pane env vars
+  for (key, value) in &pane.environment.unwrap_or_default() {
+      tmux::command::set_environment(&config.session.name, Some(window_idx), key, value)?;
+  }
+  ```
+
+- New tmux commands needed: `tmux set-environment -t session_name [-w] key value` (for session-level, uses `-t session_name` without window; for window/pane-level, uses `-t session_name:window_idx`).
+- Tmux `set-environment` supports `-r` to mark as ready for removal.
+- Note: Environment variables set via `set-environment` are available to processes started in the session/window/pane, but **not** to already-running processes. Set env vars **before** sending commands to the pane.

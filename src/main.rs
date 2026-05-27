@@ -284,11 +284,22 @@ fn main() {
             }
           }
         }
-        // NOTE: Execute the pre_window command before pane-specific commands
-        if let Some(pre) = &config.session.pre_window {
+        // NOTE: Execute command_before cascade: session → window → pane commands
+        if let Some(pre) = &config.session.command_before {
           match session.send_keys(window, pre, None) {
             Ok(_) => {
-              tracing::info!("Executed pre_window command");
+              tracing::info!("Executed session command_before");
+            }
+            Err(e) => {
+              tracing::error!("{:?}", e.to_string());
+              return;
+            }
+          }
+        }
+        if let Some(pre) = &window.command_before {
+          match session.send_keys(window, pre, None) {
+            Ok(_) => {
+              tracing::info!("Executed window command_before");
             }
             Err(e) => {
               tracing::error!("{:?}", e.to_string());
@@ -365,7 +376,7 @@ mod tests {
       crate::config::schema::SessionSchema {
         name: "nvim".to_string(),
         starting_dir: Some("/etc/nothing".to_string()),
-        pre_window: None,
+        command_before: None,
       },
       vec![WindowSchema {
         name: "nvim".to_string(),
@@ -373,6 +384,7 @@ mod tests {
         set_active: None,
         index: None,
         layout: None,
+        command_before: None,
         panes: Some(vec![PaneSchema {
           command: Some(vec!["nvim".to_string()]),
           is_vertical_split: None,

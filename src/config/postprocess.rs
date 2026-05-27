@@ -90,9 +90,9 @@ pub fn extrapolate(
           .map(|s| process(s, args.clone()).map(|p| super::utils::resolve_path(&p)))
           .transpose()?
       },
-      pre_window: config
+      command_before: config
         .session
-        .pre_window
+        .command_before
         .clone()
         .map(|s| process(s, args.clone()))
         .transpose()?,
@@ -115,6 +115,11 @@ pub fn extrapolate(
             set_active: w.set_active,
             index: w.index,
             layout: w.layout.clone(),
+            command_before: w
+              .command_before
+              .as_ref()
+              .map(|s| process(s.to_string(), args.clone()))
+              .transpose()?,
             panes: w
               .panes
               .as_ref()

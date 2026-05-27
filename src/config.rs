@@ -464,6 +464,7 @@ mod tests {
       set_active: None,
       index: idx,
       layout: None,
+      command_before: None,
       panes: None,
     }
   }
@@ -555,7 +556,7 @@ mod tests {
       session: schema::SessionSchema {
         name: "test".into(),
         starting_dir: None,
-        pre_window: None,
+        command_before: None,
       },
       windows: vec![schema::WindowSchema {
         name: "test".into(),
@@ -563,6 +564,7 @@ mod tests {
         set_active: None,
         index: None,
         layout: None,
+        command_before: None,
         panes: Some(vec![schema::PaneSchema {
           command: Some(vec!["%current_directory_short%".to_string()]),
           is_vertical_split: None,
@@ -636,39 +638,39 @@ mod tests {
     );
   }
 
-  // ── Pre-Window Command ──
+  // ── Command Before (Pre-Pane Commands) ──
 
   #[test]
-  pub fn test_pre_window_serialization() {
+  pub fn test_command_before_serialization() {
     let json = r#"{
-      "session": { "name": "test", "starting_dir": null, "pre_window": "nvm use 20" },
+      "session": { "name": "test", "starting_dir": null, "command_before": "nvm use 20" },
       "windows": []
     }"#;
     let config: schema::ConfigSchema = serde_json::from_str(json).unwrap();
-    assert_eq!(config.session.pre_window.as_deref(), Some("nvm use 20"));
+    assert_eq!(config.session.command_before.as_deref(), Some("nvm use 20"));
 
     let serialized = serde_json::to_string(&config).unwrap();
     let deserialized: schema::ConfigSchema = serde_json::from_str(&serialized).unwrap();
-    assert_eq!(deserialized.session.pre_window.as_deref(), Some("nvm use 20"));
+    assert_eq!(deserialized.session.command_before.as_deref(), Some("nvm use 20"));
   }
 
   #[test]
-  pub fn test_pre_window_default_none() {
+  pub fn test_command_before_default_none() {
     let json = r#"{
       "session": { "name": "test", "starting_dir": null },
       "windows": []
     }"#;
     let config: schema::ConfigSchema = serde_json::from_str(json).unwrap();
-    assert!(config.session.pre_window.is_none());
+    assert!(config.session.command_before.is_none());
   }
 
   #[test]
-  pub fn test_pre_window_extrapolated() {
+  pub fn test_command_before_extrapolated() {
     let config = schema::ConfigSchema {
       session: schema::SessionSchema {
         name: "test".into(),
         starting_dir: None,
-        pre_window: Some("%current_directory_short%".to_string()),
+        command_before: Some("%current_directory_short%".to_string()),
       },
       windows: vec![],
     };
@@ -684,19 +686,43 @@ mod tests {
       path: None,
     };
     let result = postprocess::extrapolate(config, args).unwrap();
-    let pre = result.session.pre_window.unwrap();
+    let pre = result.session.command_before.unwrap();
     assert_ne!(pre, "%current_directory_short%");
     assert!(!pre.contains('%'), "variable should have been replaced, got: {}", pre);
   }
 
   #[test]
-  pub fn test_pre_window_default_roundtrip() {
+  pub fn test_command_before_default_roundtrip() {
     let config = schema::ConfigSchema::default();
-    assert!(config.session.pre_window.is_none());
+    assert!(config.session.command_before.is_none());
 
     let json = serde_json::to_string_pretty(&config).unwrap();
     let deserialized: schema::ConfigSchema = serde_json::from_str(&json).unwrap();
-    assert!(deserialized.session.pre_window.is_none());
+    assert!(deserialized.session.command_before.is_none());
+  }
+
+  #[test]
+  pub fn test_window_command_before_serialization() {
+    let json = r#"{
+      "session": { "name": "test", "starting_dir": null },
+      "windows": [{
+        "name": "main",
+        "starting_dir": null,
+        "command_before": "cd server && source .venv/bin/activate"
+      }]
+    }"#;
+    let config: schema::ConfigSchema = serde_json::from_str(json).unwrap();
+    assert_eq!(
+      config.windows[0].command_before.as_deref(),
+      Some("cd server && source .venv/bin/activate")
+    );
+
+    let serialized = serde_json::to_string(&config).unwrap();
+    let deserialized: schema::ConfigSchema = serde_json::from_str(&serialized).unwrap();
+    assert_eq!(
+      deserialized.windows[0].command_before.as_deref(),
+      Some("cd server && source .venv/bin/activate")
+    );
   }
 
   // ── Local Project Config ──

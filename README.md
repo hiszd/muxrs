@@ -117,12 +117,14 @@ muxrs looks for `muxrs.json` in the following order:
 
 - `name` (required): Name of the tmux session
 - `starting_dir` (optional): Default starting directory for windows
+- `command_before` (optional): Command to run in every pane before its specific commands (e.g., `"nvm use 20"`). Windows can override/append with their own `command_before` field
 
 **WindowSchema:**
 
 - `name` (required): Name of the window
 - `starting_dir` (optional): Starting directory for this window (overrides session default)
 - `set_active` (optional): If true, selects this window after session creation
+- `command_before` (optional): Per-window command to run before each pane's commands (runs after session-level `command_before`)
 - `panes` (optional): Array of pane configurations
 
 **PaneSchema:**
