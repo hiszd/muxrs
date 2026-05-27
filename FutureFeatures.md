@@ -62,35 +62,9 @@ Add an optional `layout` field to `WindowSchema` in `src/config/schema.rs`:
 
 Now updated to use `"command": ["cmd1", "cmd2"]` syntax. See `PaneSchema.command: Option<Vec<String>>`.
 
-## 3. Local Project Config (`.muxrs.json`)
+## 3. Local Project Config (`.muxrs.json`) — ✅ Implemented
 
-### Problem
-
-Currently, muxrs looks for config files in git root or XDG config directories. There's no way to commit a shared `muxrs.json` directly in a project repository. Teams must each configure their own copy, or rely on git root detection which requires a git repo.
-
-### Proposed Config Resolution Change
-
-Add a new resolution step: if a file named `muxrs.json` exists in the current working directory (or the directory specified by the `PATH` argument), use it. This takes priority over everything except `--config`.
-
-### Spec
-
-- **Resolution order** (updated from current):
-  1. Path specified by `--config` flag (highest priority)
-  2. `./muxrs.json` in the working directory or specified PATH (NEW)
-  3. `[git_root]/muxrs.json` (if git mode is enabled)
-  4. `~/.config/muxrs/muxrs.json` (fallback, unless `--no-fallback` is set)
-
-- **Behavior**: When no `--config` is given, before searching git root, check if `<cwd_or_path>/muxrs.json` exists. If it does, use it.
-- **Scope**: This is a config resolution change in `get_config_path()` or `get_config()` in `src/config.rs`. No schema changes needed.
-- **Priority over git root**: Local config wins over git root config. This allows per-project overrides even within a git repo.
-- **Gitignore**: Teams add `muxrs.json` to their repo. It's just a config file.
-
-### Implementation Notes
-
-- In `get_config_path()` (`src/config.rs`), add a new branch or early check after the `ConfigConf::Config(c)` match arm.
-- The directory to check: if `args.path` is `Some(p)`, check `<p>/muxrs.json`. Otherwise, check `./muxrs.json` (resolve with `resolve_path`).
-- Add a simple `exists_file` check before falling through to the git root / fallback logic.
-- Update the `--populate` flag to optionally write to the local `muxrs.json` if no `--config` is given.
+Now checks for `./muxrs.json` (or `[PATH]/muxrs.json`) before falling through to git root config. Takes priority when both exist.
 
 ---
 

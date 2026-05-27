@@ -258,7 +258,7 @@ pub fn get_config(args: crate::Args) -> Result<schema::ConfigSchema, ConfigError
   // combine the home path for the user with the config path
   let home = std::env::var("HOME").unwrap();
   let backup_path = append_path(&home, ".config/muxrs/muxrs.json");
-  let path = match get_config_path(args.clone()) {
+  let mut path = match get_config_path(args.clone()) {
     Ok(p) => p,
     Err(e) => match e {
       ConfigError::RepoNotFound(x) => {
@@ -268,6 +268,14 @@ pub fn get_config(args: crate::Args) -> Result<schema::ConfigSchema, ConfigError
       _ => return Err(e),
     },
   };
+  // Check for local ./muxrs.json (or [PATH]/muxrs.json) — takes priority over git root
+  if args.config.is_none() {
+    let local_dir = args.path.clone().unwrap_or_else(|| resolve_path("."));
+    let local_path = append_path(&local_dir, "muxrs.json");
+    if local_path != path && exists_file(&local_path) {
+      path = local_path;
+    }
+  }
   tracing::info!("Attempting to use config file: {}", path);
   match exists_file(&path) {
     true => {
