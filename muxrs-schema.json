@@ -1,0 +1,187 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ConfigSchema",
+  "description": "Represents the complete muxrs configuration loaded from muxrs.json.\n\nThis is the root configuration structure that defines a tmux session\nwith its windows and panes.",
+  "type": "object",
+  "properties": {
+    "before_script": {
+      "description": "Script to run before building the tmux session (new sessions only).\nRuns via `sh -c`. If the script exits non-zero, session creation is aborted.\nSupports variable substitution (e.g. `%selected_directory%`).",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "session": {
+      "description": "The tmux session configuration (name and default starting directory)",
+      "$ref": "#/$defs/SessionSchema"
+    },
+    "windows": {
+      "description": "List of windows to create in the tmux session.\nDefaults to an empty vec if not specified.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/WindowSchema"
+      }
+    }
+  },
+  "required": [
+    "session"
+  ],
+  "$defs": {
+    "PaneSchema": {
+      "description": "Defines a pane within a window.",
+      "type": "object",
+      "properties": {
+        "command": {
+          "description": "Commands to execute in this pane, in order (e.g. [\"nvim\"], [\"npm install\", \"npm run dev\"]).",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "environment": {
+          "description": "Environment variables for this specific pane.\nOverrides both session-level and window-level variables with the same key.\nBoth keys and values support variable substitution.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": null
+        },
+        "focus": {
+          "description": "If true, this pane will be focused/selected after all panes are created.\nOnly one pane per window can be focused; the first one wins if multiple are set.",
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "is_vertical_split": {
+          "description": "If true, split vertically; if false or None, split horizontally.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      }
+    },
+    "SessionSchema": {
+      "description": "Defines a tmux session with a name and optional default starting directory.",
+      "type": "object",
+      "properties": {
+        "command_before": {
+          "description": "Command to run in every pane before its specific commands.\nUseful for version managers (nvm, rbenv), activating virtualenvs, etc.\nSupports variable substitution (e.g. `%selected_directory%`).\nWindows can override/append with their own `command_before`.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "environment": {
+          "description": "Environment variables to set for the entire session.\nApplied after session creation. Windows and panes can override these.\nBoth keys and values support variable substitution.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": null
+        },
+        "name": {
+          "description": "Name of the tmux session. Can use variables like `%selected_directory_short%`.",
+          "type": "string"
+        },
+        "starting_dir": {
+          "description": "Default starting directory for windows. Windows can override this.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "WindowSchema": {
+      "description": "Defines a window within a tmux session.",
+      "type": "object",
+      "properties": {
+        "command_before": {
+          "description": "List of panes to create in this window. Each pane can run a command.\nDefaults to None (single pane with no command).\nPer-window command to run before pane commands.\nRuns after the session-level `command_before` (if set) and before\neach pane's commands. Supports variable substitution.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "environment": {
+          "description": "Environment variables for this window's panes.\nOverrides session-level variables with the same key.\nBoth keys and values support variable substitution.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": null
+        },
+        "focus": {
+          "description": "If true, this window will be selected/activated after session creation.\nAlso accepts the legacy key `set_active` for backward compatibility.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "index": {
+          "description": "Custom tmux window index (optional). Must be unique across all windows.\nReasonable value < 1000. If None, auto-assigns based on position + base_index.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "layout": {
+          "description": "Tmux window layout string (e.g. \"main-vertical\", \"even-horizontal\", \"tiled\").\nApplied after all panes are created. If None, tmux default layout is used.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "name": {
+          "description": "Name of the window (displayed in tmux status bar).",
+          "type": "string"
+        },
+        "panes": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "$ref": "#/$defs/PaneSchema"
+          }
+        },
+        "starting_dir": {
+          "description": "Starting directory for this window. If None, uses session's starting_dir.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ]
+    }
+  }
+}

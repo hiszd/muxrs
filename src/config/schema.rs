@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use schemars::JsonSchema;
 use serde::{
   Deserialize,
   Serialize,
@@ -9,7 +10,7 @@ use serde::{
 ///
 /// This is the root configuration structure that defines a tmux session
 /// with its windows and panes.
-#[derive(Serialize, Deserialize, Debug, Clone)]
+#[derive(JsonSchema, Serialize, Deserialize, Debug, Clone)]
 pub struct ConfigSchema {
   /// The tmux session configuration (name and default starting directory)
   pub session: SessionSchema,
@@ -78,7 +79,7 @@ impl Default for ConfigSchema {
 }
 
 /// Defines a tmux session with a name and optional default starting directory.
-#[derive(Serialize, Deserialize, Debug, Clone)]
+#[derive(JsonSchema, Serialize, Deserialize, Debug, Clone)]
 pub struct SessionSchema {
   /// Name of the tmux session. Can use variables like `%selected_directory_short%`.
   pub name: String,
@@ -98,7 +99,7 @@ pub struct SessionSchema {
 }
 
 /// Defines a window within a tmux session.
-#[derive(Serialize, Deserialize, Debug, Clone)]
+#[derive(JsonSchema, Serialize, Deserialize, Debug, Clone)]
 pub struct WindowSchema {
   /// Name of the window (displayed in tmux status bar).
   pub name: String,
@@ -133,7 +134,7 @@ pub struct WindowSchema {
 
 // TODO: Add support for starting_dir on each pane
 /// Defines a pane within a window.
-#[derive(Serialize, Deserialize, Debug, Clone)]
+#[derive(JsonSchema, Serialize, Deserialize, Debug, Clone)]
 pub struct PaneSchema {
   /// Commands to execute in this pane, in order (e.g. ["nvim"], ["npm install", "npm run dev"]).
   pub command: Option<Vec<String>>,

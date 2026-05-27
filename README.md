@@ -47,6 +47,7 @@ Based on the available command-line arguments:
  | `--verify` | `-v` | Check the config file for validity instead of creating the session |
  | `--populate` | `-p` | Populate the config file with default values |
  | `--completions <SHELL>` | (long only) | Generate shell completions and exit (bash, zsh, fish) |
+ | `--print-schema` | (long only) | Print JSON Schema for muxrs.json and exit |
  | `PATH` | (positional) | The path to the working directory |
 
 **Note on `--no-git`:** By default, muxrs looks for the git repository root to locate the config file. Use `--no-git` to disable this behavior and use the specified path or current directory directly.
@@ -248,6 +249,36 @@ muxrs looks for `muxrs.json` in the following order:
 ```
 
 Environment variables cascade: session-level vars are set for all panes, window-level vars override session for that window's panes, and pane-level vars override both for that specific pane.
+
+### JSON Schema (IDE Autocompletion)
+
+A `muxrs-schema.json` file is included in the repository. It provides autocompletion, validation, and inline documentation for `muxrs.json` in editors like VS Code.
+
+**Option 1 — Local reference (recommended):**
+```bash
+# Copy or symlink the schema from the repo
+ln -s /path/to/muxrs/muxrs-schema.json .vscode/muxrs-schema.json
+# Then add to your muxrs.json:
+# {
+#   "$schema": "./.vscode/muxrs-schema.json",
+#   "session": { ... }
+# }
+```
+
+**Option 2 — Generate on demand:**
+```bash
+muxrs --print-schema > muxrs-schema.json
+```
+
+**Option 3 — Remote URL (no local file needed):**
+```json
+{
+  "$schema": "https://raw.githubusercontent.com/hiszd/muxrs/main/muxrs-schema.json",
+  "session": { ... }
+}
+```
+
+> **Note:** `serde` ignores unknown fields by default, so the `$schema` key is simply discarded during deserialization. Adding it to your config won't cause errors.
 
 ---
 

@@ -92,6 +92,14 @@ pub struct Args {
   #[arg(long)]
   pub completions: Option<String>,
 
+  /// Print the JSON Schema for muxrs.json and exit.
+  ///
+  /// Useful for IDE autocompletion and validation.
+  /// Save the output to use with `$schema` in your config:
+  /// `muxrs --print-schema > muxrs-schema.json`
+  #[arg(long)]
+  pub print_schema: bool,
+
   /// Working directory path.
   ///
   /// Specifies the directory to use for config file resolution.
@@ -122,6 +130,13 @@ fn main() {
       }
     };
     clap_complete::generate(shell_var, &mut cmd, "muxrs", &mut std::io::stdout());
+    return;
+  }
+
+  if args.print_schema {
+    let schema = schemars::schema_for!(config::schema::ConfigSchema);
+    let json = serde_json::to_string_pretty(&schema).unwrap();
+    println!("{}", json);
     return;
   }
 

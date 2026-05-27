@@ -345,6 +345,7 @@ mod tests {
       debug: false,
       no_fallback: true,
       no_attach: false,
+      print_schema: false,
       verify: false,
     };
     match get_config(args) {
@@ -366,6 +367,7 @@ mod tests {
       debug: false,
       no_fallback: true,
       no_attach: false,
+      print_schema: false,
       verify: false,
     };
     match get_config(args) {
@@ -426,6 +428,7 @@ mod tests {
       debug: false,
       no_fallback: false,
       no_attach: false,
+      print_schema: false,
       verify: false,
     };
     let conf = ArgumentConf::new(args);
@@ -446,6 +449,7 @@ mod tests {
       debug: false,
       no_fallback: false,
       no_attach: false,
+      print_schema: false,
       verify: false,
     };
     let conf = ArgumentConf::new(args);
@@ -583,6 +587,7 @@ mod tests {
       debug: false,
       no_fallback: false,
       no_attach: false,
+      print_schema: false,
       verify: false,
       populate: false,
       completions: None,
@@ -688,6 +693,7 @@ mod tests {
       debug: false,
       no_fallback: false,
       no_attach: false,
+      print_schema: false,
       verify: false,
       populate: false,
       completions: None,
@@ -857,6 +863,7 @@ mod tests {
       debug: false,
       no_fallback: false,
       no_attach: false,
+      print_schema: false,
       verify: false,
       populate: false,
       completions: None,
@@ -967,6 +974,7 @@ mod tests {
       debug: false,
       no_fallback: false,
       no_attach: false,
+      print_schema: false,
       verify: false,
       populate: false,
       completions: None,
@@ -1002,6 +1010,7 @@ mod tests {
       debug: false,
       no_fallback: true,
       no_attach: false,
+      print_schema: false,
       verify: false,
       populate: false,
       completions: None,
@@ -1037,6 +1046,7 @@ mod tests {
       debug: false,
       no_fallback: true,
       no_attach: false,
+      print_schema: false,
       verify: false,
       populate: false,
       completions: None,
@@ -1060,6 +1070,7 @@ mod tests {
       debug: false,
       no_fallback: true,
       no_attach: false,
+      print_schema: false,
       verify: false,
       populate: false,
       completions: None,

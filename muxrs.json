@@ -7,7 +7,7 @@
     {
       "name": "nvim",
       "layout": "tiled",
-      "set_active": true,
+      "focus": true,
       "panes": [
         {
           "command": [
