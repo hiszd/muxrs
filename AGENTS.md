@@ -167,12 +167,20 @@ Args → ArgumentConf → PathConf/ConfigConf → get_config_path → get_config
 
 ### Herdr Backend Support
 
-Tracked by `docs/design/herdr-backend-support.md`. Before implementing, follow the pre-implementation cleanup there:
+Tracked by `docs/design/herdr-backend-support.md`. Herdr is a terminal workspace
+manager ("the runtime your coding agents live on") whose model maps 1:1 onto
+muxrs: muxrs `session` -> Herdr **workspace**, `window` -> Herdr **tab**,
+`pane` -> Herdr **pane**. Herdr exposes stable opaque IDs (`w1`/`w1:t1`/`w1:p1`),
+a JSON CLI, and a socket API — exactly the handle model the design calls for.
+Integration should be a native muxrs Herdr backend over the CLI/socket API;
+a Herdr extension/plugin is most likely unnecessary.
+
+Before implementing, follow the pre-implementation cleanup there:
 - Introduce a neutral `WorkspacePlan` instead of tmux-shaped `Session`
 - Move all `base-index`/index logic into the tmux backend
 - Stop constructing tmux target strings outside the tmux adapter
 - Introduce stable window/pane handles
-- Define `SplitDirection` and `CommandSpec` semantics
+- Define `SplitDirection` and `CommandSpec` semantics (Herdr uses `right`/`down`)
 - Add a recording/fake backend for testing
 
 Backends should be selected via `--backend` (CLI flag > config > env > default tmux). Do not default to auto-detection.

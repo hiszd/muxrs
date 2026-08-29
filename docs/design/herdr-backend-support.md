@@ -28,6 +28,37 @@ coupling is concentrated in:
 - `src/tmux/command.rs`
 - `src/tmux/query.rs`
 
+## Herdr terminology mapping
+
+Herdr is a terminal workspace manager ("the runtime your coding agents live on").
+Its object model maps almost 1:1 onto the current muxrs schema, and it already
+exposes exactly the stable opaque handles the new design calls for.
+
+| muxrs          | tmux            | Herdr                      |
+| -------------- | --------------- | -------------------------- |
+| `session`      | tmux session    | Herdr **workspace**        |
+| `window`       | tmux window     | Herdr **tab**              |
+| `pane`         | tmux pane       | Herdr **pane**             |
+| `starting_dir` | window cwd      | `--cwd` on workspace/tab/pane-split |
+| `command`      | `send-keys`     | `pane run` (text + Enter)  |
+| `set_active`   | selected window | `tab focus` / `workspace focus` |
+| `--no-attach`  | no `tmux attach`| create via CLI/socket; do not launch TUI |
+
+Herdr also has a **session** concept, but that is a separate *server namespace*
+with its own sockets and persisted runtime state. For muxrs we should map the
+muxrs `session` to a Herdr **workspace** inside the default Herdr session, not
+to a separate Herdr session. Workspaces are the recommended unit ("use workspaces
+first; use named sessions only when you need completely separate panes, sockets,
+and persisted state").
+
+Herdr IDs are opaque and stable, and are **not reused** after close:
+
+- workspace: `w1`
+- tab: `w1:t1`
+- pane: `w1:p1`
+
+This matches the `WorkspaceHandle` / `WindowHandle` / `PaneHandle` design below.
+
 ## Proposed architecture
 
 ### 1. Keep config resolution backend-independent
@@ -202,25 +233,32 @@ Do not add `tmux_*` fields to the common schema. If needed, namespace as:
 
 ## Features Herdr may enable
 
-Depending on Herdr's API:
+Herdr's control surface is documented and agent-native (CLI wrappers print JSON;
+a raw socket API exists for request/response and event subscriptions). The
+following are confirmed available and should be exposed as **backend
+capabilities** or **backend extensions**, not required portable features:
 
-- direct pane/process IDs
-- reliable command execution
-- process exit status
-- restart/stop commands
-- output capture
-- readiness/health checks
-- structured lifecycle
-- pane-specific working directories
-- per-pane environment variables
-- richer layouts/sizing
-- dynamic workspace updates
-- querying existing workspaces
-- focusing a specific pane
-- exit notifications
-- attaching to a running process
-- transactional creation
-- better error reporting
+- **Stable opaque IDs** (`w1`, `w1:t1`, `w1:p1`) — exactly the handle model below.
+- **Per-pane working directory** — `--cwd` on `workspace create`, `tab create`,
+  and `pane split`. The schema TODO ("support starting_dir on each pane") becomes
+  directly mappable.
+- **Per-pane environment variables** — `--env KEY=VALUE` on workspace/tab/pane
+  creation. No tmux equivalent; gate behind a capability.
+- **Output capture** — `pane read --source visible|recent|recent-unwrapped|detection`
+  with `--lines`/`--format ansi`. Enables logs/transcripts without scraping.
+- **Wait for output / state** — `pane wait-output --match/--regex` and
+  `events.wait` / `agent.wait`. Enables "run command, wait until ready" flows.
+- **Notifications** — `notification show` (toast/sound). Could notify on command
+  completion.
+- **Git worktrees** — `worktree create/open` make a checkout a grouped workspace.
+  Pairs naturally with muxrs's existing git-awareness.
+- **Remote attach** — `herdr --remote <host>` attaches to a server over SSH.
+- **Query + modify live state** — `workspace get`, `tab list`, `pane list`,
+  `pane process-info`. Makes reconcile/replace policies practical.
+- **Richer resize/layout** — `pane resize --direction/--amount`, `pane zoom`,
+  `pane swap`, `layout export/apply`, `pane.split --ratio`.
+- **Headless server** — panes run without an attached client (virtual 120x40
+  terminal by default; configurable `server.headless_cols/rows`).
 
 Use three tiers:
 
@@ -230,26 +268,65 @@ Use three tiers:
 
 ```rust
 pub struct BackendCapabilities {
-    pub explicit_window_indices: bool,
-    pub pane_working_directories: bool,
-    pub direct_process_execution: bool,
-    pub output_capture: bool,
-    pub attach: bool,
-    pub reconciliation: bool,
+    pub explicit_window_indices: bool, // Herdr: false (opaque tab ids)
+    pub pane_working_directories: bool, // Herdr: true
+    pub pane_environment_variables: bool, // Herdr: true; tmux: false
+    pub direct_process_execution: bool, // both currently shell-text
+    pub output_capture: bool, // Herdr: true; tmux: false
+    pub wait_for_output: bool, // Herdr: true; tmux: false
+    pub attach: bool, // both: true
+    pub reconciliation: bool, // Herdr: true; tmux: partial
+    pub worktrees: bool, // Herdr: true; tmux: false
+    pub notifications: bool, // Herdr: true; tmux: false
 }
 ```
 
 ## Integration level for Herdr
 
-1. **Herdr CLI adapter** — shell out per command. Simplest; brittle; needs
-   stable machine-readable output.
-2. **Herdr IPC/API adapter** — send a versioned workspace plan, receive IDs
-   and structured errors. Best long-term if Herdr has a daemon/socket.
-3. **Herdr extension** — thin translation layer only if Herdr needs native
-   concepts not exposed via CLI. Should receive the plan, not read
-   `muxrs.json` directly.
+Research shows Herdr already exposes a complete, agent-native control surface
+(`workspace`/`tab`/`pane` create/list/focus/rename/close, `pane split` with
+`--cwd`/`--env`, `pane run`, `pane read`, `pane wait-output`, `events`). The CLI
+wrappers print JSON and return structured errors, so they are not brittle to parse.
 
-Prefer a native Herdr backend with an extension only as a protocol bridge.
+Recommended path, in order of preference:
+
+1. **Herdr CLI/socket adapter (preferred)** — drive Herdr via its CLI wrappers
+   (`herdr workspace create`, `herdr tab create`, `herdr pane split`,
+   `herdr pane run`, ...) or the raw socket API for fewer subprocess spawns.
+   Both share the same control surface and return stable IDs in JSON. This is
+   sufficient for all muxrs features; no separate extension is required.
+2. **Raw socket API (optional optimization)** — if creating many panes is too
+   slow via per-command subprocesses, talk to the socket directly and batch
+   requests. `herdr api schema --json` gives the versioned protocol.
+
+A **Herdr extension/plugin is most likely unnecessary.** Herdr's plugin system
+extends panes and workflows from inside Herdr; it is not a control surface for an
+external orchestrator. Everything muxrs needs is already available through the
+CLI/socket API. If we ever need behavior Herdr does not expose (e.g. a custom
+"create whole workspace from a plan" command), the right place is a thin
+muxrs-side backend, not a Herdr plugin.
+
+## Herdr apply sequence (sketch)
+
+Given a `WorkspacePlan`:
+
+1. Ensure server is up (`herdr status` / start `herdr server`).
+2. `workspace create --cwd <session.starting_dir> --label <session.name>`
+   -> `workspace_id`, `root_tab_id`, `root_pane_id`.
+3. For `windows[0]`:
+   - if `starting_dir` differs from session, `tab create --cwd` + close `root_tab`.
+   - rename root tab to `windows[0].name`.
+   - `pane run root_pane <command>` for panes[0].
+   - for panes[1..]: `pane split --pane root_pane --direction <dir> [--cwd]`
+     -> `pane_id`; `pane run pane_id <command>`.
+4. For `windows[1..]`: `tab create --workspace <id> --cwd <starting_dir>
+   --label <name>` -> `tab_id`, `root_pane_id`; repeat pane logic.
+5. If `set_active`: `tab focus <active_tab_id>` (+ `workspace focus`).
+6. If attach: launch `herdr` (TUI) and `workspace focus <id>`.
+7. If `--no-attach`: stop here; the server keeps the workspace alive.
+
+`pane run` takes the command as shell text + Enter; `--env` is passed at create
+_time, not per `pane run`. Pane-level `starting_dir` is set via `pane split --cwd`.
 
 ## Recommended CLI
 
@@ -275,15 +352,42 @@ Do not default to auto-detection.
 9. Decide existing-workspace behavior.
 10. Add a recording/fake backend for tests.
 
-## Open questions about Herdr
+## Herdr findings (resolved + remaining)
 
-1. Daemon or IPC protocol?
-2. Can it create named workspaces/tabs/panes programmatically?
-3. Can it launch a command with specified cwd + environment?
-4. Does it distinguish "send input to shell" from "spawn this process"?
-5. Can it return stable object IDs?
-6. Can it query/modify existing workspaces?
-7. How does a user focus/attach to a workspace?
-8. Does it support detached/background workspaces?
-9. What is the extension API and lifecycle?
-10. Does it already have a workspace-plan/layout concept?
+Resolved by reading Herdr's docs (herdr.dev/docs) and agent skill:
+
+1. **Daemon/IPC?** Yes — background server + socket API; CLI wrappers talk to it.
+2. **Programmatic workspaces/tabs/panes?** Yes — `workspace`/`tab`/`pane create`.
+3. **Command with cwd + env?** Yes — `--cwd` and `--env KEY=VALUE` per create/split.
+4. **Send-to-shell vs spawn process?** Both are shell-text today: `pane run`
+   atomically sends command text + Enter (like tmux `send-keys`). There is no
+   native argv exec in the public CLI; argv would be approximated via shell
+   quoting. Keep `CommandSpec::Shell(String)` as the portable form.
+5. **Stable IDs?** Yes — opaque `w1`/`w1:t1`/`w1:p1`, not reused after close.
+6. **Query/modify live state?** Yes — `workspace get`, `tab list`, `pane list`.
+7. **Focus/attach?** `herdr` (or `herdr --session <name>`) launches the TUI client
+   and attaches; `herdr workspace focus <id>` focuses a workspace.
+8. **Detached/background?** Yes — the server is headless by default; creating via
+   CLI/socket does not attach a client.
+9. **Extension API?** Not needed; CLI/socket API already covers muxrs's needs.
+10. **Workspace-plan concept?** Partly — `layout export/apply` exists, but there
+    is no single "create whole workspace from a plan" call. muxrs should issue the
+    individual create/split/run calls (or batch them over the socket).
+
+Remaining decisions for implementation:
+
+- **Server lifecycle:** muxrs must ensure the Herdr server is running
+  (`herdr server` / start it if absent) before issuing commands. Detect via
+  `herdr status` / `herdr api`.
+- **Headless terminal size:** default 120x40; set `server.headless_cols/rows` in
+  Herdr config if programs need a larger terminal when no client is attached.
+- **Explicit window indices:** Herdr has no numeric tab indices — reject or
+  ignore `WindowSchema.index` for the Herdr backend (capability `false`).
+- **First window maps to the auto-created root tab:** `workspace create` already
+  creates the first tab + root pane. If `windows[0].starting_dir` differs from the
+  session `starting_dir`, create a fresh `tab create --cwd` and close the root tab.
+- **Split direction vocabulary:** Herdr uses `right` (side-by-side) and `down`
+  (stacked). Map `SplitDirection::Horizontal` -> `right` (tmux `-h`),
+  `SplitDirection::Vertical` -> `down` (tmux `-v`).
+- **muxrs session -> Herdr workspace (default session):** do not create a separate
+  Herdr session unless the user opts in.
