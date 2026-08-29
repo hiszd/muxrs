@@ -136,6 +136,22 @@ Fixed issue where tmux `base-index` setting (e.g., set to 1) broke config setup 
 
 ---
 
+### 8. ✅ Author Herdr Backend Design Doc - COMPLETED
+
+Authored a design proposal for supporting Herdr as an alternative backend alongside tmux.
+
+**Why**: muxrs currently couples tmux concepts (session/window/pane, target strings, `base-index`, `send-keys`) through the config and orchestration layers. To support Herdr we should treat tmux as one backend behind a neutral `WorkspacePlan` + `Backend` trait with opaque handles and capability gating, rather than duplicating tmux-shaped logic.
+
+**Changes made:**
+- ✅ Created `docs/design/herdr-backend-support.md` with the full design (neutral plan, backend trait, carry-over/conditional features, command semantics, integration levels, CLI, pre-implementation cleanup, open questions about Herdr's API)
+
+**Files modified:**
+- `docs/design/herdr-backend-support.md` - New design doc ✅
+
+**Next step:** Publish as a GitHub/Gitea issue for tracking (blocked on auth/network access from this environment).
+
+---
+
 ## Future Tasks (Not Immediately Implemented)
 
 ### Simplifying Config Resolution
@@ -148,6 +164,18 @@ Args → ArgumentConf → PathConf/ConfigConf → get_config_path → get_config
 **Consideration:** The `ArgumentConf`, `PathConf`, and `ConfigConf` types add complexity. Consider whether this abstraction is necessary or if the logic from `get_config_path` could be moved directly into `get_config` for simplicity.
 
 **Note:** This is a future consideration and should not be implemented as part of the current work.
+
+### Herdr Backend Support
+
+Tracked by `docs/design/herdr-backend-support.md`. Before implementing, follow the pre-implementation cleanup there:
+- Introduce a neutral `WorkspacePlan` instead of tmux-shaped `Session`
+- Move all `base-index`/index logic into the tmux backend
+- Stop constructing tmux target strings outside the tmux adapter
+- Introduce stable window/pane handles
+- Define `SplitDirection` and `CommandSpec` semantics
+- Add a recording/fake backend for testing
+
+Backends should be selected via `--backend` (CLI flag > config > env > default tmux). Do not default to auto-detection.
 
 ---
 
