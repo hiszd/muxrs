@@ -216,40 +216,12 @@ fn main() {
     } else {
       // NOTE: New window starts at the "starting_dir" provided in the window config.
       // If no "starting_dir" is provided, the session's "starting_dir" is used
-      // Pass the window_idx to new_window
-      match session.new_window_with_index(window, window_idx) {
+      match session.new_window(window) {
         Ok(_) => {
           tracing::info!("Created new window for index {}", window_idx);
         }
         Err(e) => {
           tracing::error!("{:#?}", e.to_string());
-          return;
-        }
-      }
-    }
-        Err(e) => {
-          tracing::error!("{:?}", e.to_string());
-          return;
-        }
-      }
-      match session.rename_window(first_window_idx, &window.name) {
-        Ok(_) => {
-          tracing::info!("Created new window for index {}", first_window_idx);
-        }
-        Err(e) => {
-          tracing::error!("{:?}", e.to_string());
-          return;
-        }
-      }
-    } else {
-      // NOTE: New window starts at the "starting_dir" provided in the window config.
-      // If no "starting_dir" is provided, the session's "starting_dir" is used
-      match session.new_window(window) {
-        Ok(_) => {
-          tracing::info!("Created new window for index {}", i);
-        }
-        Err(e) => {
-          tracing::error!("{:?}", e.to_string());
           return;
         }
       }
@@ -334,6 +306,7 @@ mod tests {
         name: "nvim".to_string(),
         starting_dir: Some("/etc/nothing".to_string()),
         set_active: None,
+        index: None,
         panes: Some(vec![PaneSchema {
           command: Some("nvim".to_string()),
           is_vertical_split: None,

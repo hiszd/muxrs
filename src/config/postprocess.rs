@@ -104,6 +104,7 @@ pub fn extrapolate(
                 .transpose()?
             },
             set_active: w.set_active,
+            index: w.index,
             panes: w.panes.clone(),
           })
         })

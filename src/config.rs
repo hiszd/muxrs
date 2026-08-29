@@ -253,7 +253,7 @@ pub fn get_config(args: crate::Args) -> Result<schema::ConfigSchema, ConfigError
           let json = serde_json::to_string_pretty(&config).unwrap();
           write_file(&backup_path, json).unwrap();
           println!("Using config file: {}", &backup_path);
-          let config = postprocess::extrapolate(config, args.clone()))
+          let config = postprocess::extrapolate(config, args.clone())
             .map_err(|e| ConfigError::ExtrapolationFailed(e.to_string()))?;
           // ✅ Validate window indices
           validate_window_indices(&config.windows)?;
