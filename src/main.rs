@@ -12,7 +12,9 @@
 //! 5. Optionally attach to the created session
 
 use clap::Parser;
+pub mod backend;
 pub mod config;
+pub mod herdr;
 pub mod tmux;
 
 use config::utils::resolve_absolute_path;
@@ -80,6 +82,13 @@ pub struct Args {
   /// Must be used with `--config` to specify the output path.
   #[arg(short, long)]
   pub populate: bool,
+
+  /// Backend to use: "tmux" (default) or "herdr".
+  ///
+  /// Selection priority: this flag > `MUXRS_BACKEND` env var > config `backend`
+  /// field > default (tmux).
+  #[arg(long)]
+  pub backend: Option<String>,
 
   /// Working directory path.
   ///
@@ -151,149 +160,50 @@ fn main() {
     }
   };
 
-  let windows = tmux::query::get_windows(&config.session);
-  tracing::info!("{:?}", windows);
+  let plan = backend::WorkspacePlan::from_config(&config);
 
-  // NOTE: Step 2: Ensure a session does not exist already with the name specified in the config
-  // NOTE: Step 3: Create the session
-  let session = match tmux::Session::new(config.session.clone()) {
-    Ok(s) => s,
-    Err(e) => match e {
-      tmux::TmuxError::CouldNotCreateSession(_) => {
-        if !args.no_attach {
-          println!(
-            "A session with the name {} already exists. Attaching now.",
-            config.session.name
-          );
-          tmux::command::attach(&config.session);
-          return;
-        }
-        println!("A session with the name {} already exists.", config.session.name);
-        return;
-      }
-      _ => {
-        tracing::error!("{:?}", e.to_string());
-        return;
-      }
-    },
+  let kind = match backend::resolve_backend(&args, &config) {
+    Ok(k) => k,
+    Err(e) => {
+      tracing::error!("{:?}", e.to_string());
+      return;
+    }
   };
 
-  let mut active_windows = Vec::new();
+  let mut b = backend::create_backend(kind);
+  if let Err(e) = plan.validate_against(&b.capabilities()) {
+    println!("Unsupported configuration for backend '{:?}': {}", kind, e);
+    return;
+  }
 
-  // NOTE: Step 4: Configure each window and pane
-  for (i, window) in config.windows.iter().enumerate() {
-    let starting_dir = match window.starting_dir.clone() {
-      Some(d) => d,
-      None => config
-        .session
-        .starting_dir
-        .clone()
-        .unwrap_or(".".to_string()),
-    };
-    
-    // Use specified index or fall back to loop index + base_index
-    let window_idx = window.index.unwrap_or(i + session.base_index);
-    
-    if i == 0 {
-      match session.respawn_window(&window_idx.to_string(), &starting_dir) {
-        Ok(_) => {
-          tracing::info!("Respawned window for index {}", window_idx);
-        }
-        Err(e) => {
-          tracing::error!("{:#?}", e.to_string());
-          return;
-        }
-      }
-      match session.rename_window(window_idx, &window.name) {
-        Ok(_) => {
-          tracing::info!("Created new window for index {}", window_idx);
-        }
-        Err(e) => {
-          tracing::error!("{:#?}", e.to_string());
-          return;
-        }
-      }
-    } else {
-      // NOTE: New window starts at the "starting_dir" provided in the window config.
-      // If no "starting_dir" is provided, the session's "starting_dir" is used
-      match session.new_window(window) {
-        Ok(_) => {
-          tracing::info!("Created new window for index {}", window_idx);
-        }
-        Err(e) => {
-          tracing::error!("{:#?}", e.to_string());
-          return;
-        }
-      }
+  let policy = if args.no_attach {
+    backend::IfExists::NoOp
+  } else {
+    backend::IfExists::Attach
+  };
+
+  let outcome = match b.create_workspace(&plan, policy) {
+    Ok(o) => o,
+    Err(e) => {
+      tracing::error!("{:?}", e.to_string());
+      return;
     }
-    if window.panes.is_some() {
-      for (j, pane) in window.panes.clone().unwrap().iter().enumerate() {
-        // NOTE: Handle the default pane and execute the command in that pane first
-        if j != 0 {
-          // NOTE: Handle the other panes
-          match session.split_window(
-            &window.name,
-            window.starting_dir.clone(),
-            pane.is_vertical_split.unwrap_or(false),
-          ) {
-            Ok(_) => {
-              tracing::info!("Split window");
-            }
-            Err(e) => {
-              tracing::error!("{:?}", e.to_string());
-              return;
-            }
-          }
-        }
-        // NOTE: Execute the command in the pane
-        if pane.command.is_some() {
-          match session.send_keys(window, &pane.command.clone().unwrap(), None) {
-            Ok(_) => {
-              tracing::info!("Executed command");
-            }
-            Err(e) => {
-              tracing::error!("{:?}", e.to_string());
-              return;
-            }
-          }
-        }
-      }
-    }
-    if let Some(true) = window.set_active {
-      active_windows.push(window.clone());
-    }
-  }
-  match active_windows.len() {
-    x if x > 0 => {
-      match session.select_window(&active_windows[0]) {
-        Ok(_) => {
-          tracing::info!("Focused window: {}", active_windows[0].name.clone());
-        }
-        Err(e) => {
-          tracing::error!("{:?}", e.to_string());
-          return;
-        }
-      }
-      if x > 1 {
-        println!("Warning: More than one window is set to be active");
-        println!("setting focus for the first one: {}", active_windows[0].name.clone());
-      }
-    }
-    _ => {}
-  }
+  };
+
+  let handle = outcome.handle().clone();
   if !args.no_attach {
-    println!("Attaching to session: {}", &config.session.name);
-    tmux::command::attach(&config.session);
+    println!("Attaching to workspace: {}", plan.name);
+    if let Err(e) = b.attach(&handle) {
+      tracing::error!("{:?}", e.to_string());
+    }
+  } else if matches!(outcome, backend::CreateOutcome::AlreadyExisted(_)) {
+    println!("A workspace named {} already exists.", plan.name);
   }
 }
 
 #[cfg(test)]
 mod tests {
-  use crate::config::schema::{
-    ConfigSchema,
-    PaneSchema,
-    WindowSchema,
-  };
+  use crate::config::schema::{ConfigSchema, PaneSchema, WindowSchema};
 
   #[test]
   fn print_config() {

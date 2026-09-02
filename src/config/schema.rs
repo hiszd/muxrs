@@ -1,7 +1,4 @@
-use serde::{
-  Deserialize,
-  Serialize,
-};
+use serde::{Deserialize, Serialize};
 
 /// Represents the complete muxrs configuration loaded from muxrs.json.
 ///
@@ -15,13 +12,21 @@ pub struct ConfigSchema {
   /// Defaults to an empty vec if not specified.
   #[serde(default)]
   pub windows: Vec<WindowSchema>,
+  /// Optional backend selector: "tmux" (default) or "herdr".
+  /// CLI flag and `MUXRS_BACKEND` env var take precedence.
+  #[serde(default)]
+  pub backend: Option<String>,
 }
 
 impl ConfigSchema {
   /// Creates a new ConfigSchema with the given session and windows.
   #[allow(dead_code)]
   pub fn new(session: SessionSchema, windows: Vec<WindowSchema>) -> ConfigSchema {
-    ConfigSchema { session, windows }
+    ConfigSchema {
+      session,
+      windows,
+      backend: None,
+    }
   }
 }
 
@@ -32,25 +37,26 @@ impl Default for ConfigSchema {
         name: "%selected_directory_short%".to_string(),
         starting_dir: Some("%selected_directory%".to_string()),
       },
-        windows: vec![
-          WindowSchema {
-            name: "nvim".to_string(),
-            starting_dir: None,
-            set_active: Some(true),
-            index: None,  // ✅ Auto-assign (will be 0 or base_index)
-            panes: Some(vec![PaneSchema {
-              command: Some("nvim".to_string()),
-              is_vertical_split: None,
-            }]),
-          },
-          WindowSchema {
-            name: "terminal".to_string(),
-            starting_dir: None,
-            set_active: None,
-            index: None,  // ✅ Auto-assign (will be 1 or base_index+1)
-            panes: None,
-          },
-        ],
+      windows: vec![
+        WindowSchema {
+          name: "nvim".to_string(),
+          starting_dir: None,
+          set_active: Some(true),
+          index: None, // ✅ Auto-assign (will be 0 or base_index)
+          panes: Some(vec![PaneSchema {
+            command: Some("nvim".to_string()),
+            is_vertical_split: None,
+          }]),
+        },
+        WindowSchema {
+          name: "terminal".to_string(),
+          starting_dir: None,
+          set_active: None,
+          index: None, // ✅ Auto-assign (will be 1 or base_index+1)
+          panes: None,
+        },
+      ],
+      backend: None,
     }
   }
 }

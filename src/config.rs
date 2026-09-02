@@ -28,14 +28,7 @@ pub mod utils;
 
 use std::collections::HashSet;
 
-use utils::{
-  append_path,
-  exists_file,
-  git_path,
-  read_file,
-  resolve_absolute_path,
-  write_file,
-};
+use utils::{append_path, exists_file, git_path, read_file, resolve_absolute_path, write_file};
 
 #[allow(dead_code)]
 #[derive(thiserror::Error, Debug)]
@@ -215,21 +208,21 @@ pub fn get_config(args: crate::Args) -> Result<schema::ConfigSchema, ConfigError
       _ => return Err(e),
     },
   };
-    tracing::info!("Attempting to use config file: {}", path);
+  tracing::info!("Attempting to use config file: {}", path);
   match exists_file(&path) {
     true => {
-        println!("Using config file: {}", path);
-        let config_str = read_file(&path).map_err(|e| ConfigError::UnknownError(e.to_string()))?;
-        let config_json = serde_json::from_str::<schema::ConfigSchema>(&config_str)
-          .map_err(|e| ConfigError::InvalidConfig(e.to_string()))?;
-        let config = postprocess::extrapolate(config_json, args.clone())
-          .map_err(|e| ConfigError::ExtrapolationFailed(e.to_string()))?;
-        
-        // ✅ Validate window indices
-        validate_window_indices(&config.windows)?;
-        
-        Ok(config)
-      }
+      println!("Using config file: {}", path);
+      let config_str = read_file(&path).map_err(|e| ConfigError::UnknownError(e.to_string()))?;
+      let config_json = serde_json::from_str::<schema::ConfigSchema>(&config_str)
+        .map_err(|e| ConfigError::InvalidConfig(e.to_string()))?;
+      let config = postprocess::extrapolate(config_json, args.clone())
+        .map_err(|e| ConfigError::ExtrapolationFailed(e.to_string()))?;
+
+      // ✅ Validate window indices
+      validate_window_indices(&config.windows)?;
+
+      Ok(config)
+    }
     false => {
       if !args.no_fallback {
         tracing::info!(
@@ -281,6 +274,7 @@ mod tests {
       no_fallback: true,
       no_attach: false,
       verify: false,
+      backend: None,
     };
     match get_config(args) {
       Err(e) => match e {
@@ -301,6 +295,7 @@ mod tests {
       no_fallback: true,
       no_attach: false,
       verify: false,
+      backend: None,
     };
     match get_config(args) {
       Err(e) => match e {
@@ -360,6 +355,7 @@ mod tests {
       no_fallback: false,
       no_attach: false,
       verify: false,
+      backend: None,
     };
     let conf = ArgumentConf::new(args);
     match conf.path {
@@ -379,6 +375,7 @@ mod tests {
       no_fallback: false,
       no_attach: false,
       verify: false,
+      backend: None,
     };
     let conf = ArgumentConf::new(args);
     match conf.path {

@@ -20,11 +20,7 @@
 
 use regex::Regex;
 
-use super::schema::{
-  ConfigSchema,
-  SessionSchema,
-  WindowSchema,
-};
+use super::schema::{ConfigSchema, SessionSchema, WindowSchema};
 
 #[allow(dead_code)]
 #[derive(Clone, Debug)]
@@ -110,6 +106,7 @@ pub fn extrapolate(
         })
         .collect::<Result<Vec<WindowSchema>, ExtrapolationError>>()?
     },
+    backend: config.backend.clone(),
   })
 }
 

@@ -11,10 +11,11 @@
 //! The `Session` struct is the main interface for interacting with a tmux session.
 //! It provides methods to create windows, split panes, send commands, and more.
 
-use crate::config::schema::{
-  SessionSchema,
-  WindowSchema,
+use crate::backend::{
+  Backend, BackendCapabilities, BackendError, CommandSpec, CreateOutcome, IfExists, SplitDirection,
+  WindowPlan, WorkspaceHandle, WorkspacePlan,
 };
+use crate::config::schema::{SessionSchema, WindowSchema};
 
 pub mod command;
 pub mod query;
@@ -35,7 +36,7 @@ pub enum TmuxError {
 pub struct Session {
   name: String,
   config: SessionSchema,
-  pub base_index: usize,  // Store base-index offset (public for access from main.rs)
+  pub base_index: usize, // Store base-index offset (public for access from main.rs)
 }
 
 impl Session {
@@ -46,31 +47,12 @@ impl Session {
   ///
   /// # Returns
   /// A new `Session` instance, or TmuxError if creation fails.
-  pub fn new(session: SessionSchema) -> Result<Session, TmuxError> {
-    // Query tmux base-index before creating session
+  pub fn new(session: SessionSchema) -> Session {
     let base_index = query::get_base_index();
-    
-    match query::session_exists(session.name.clone()) {
-      Ok(b) => match b {
-        false => {
-          match command::new_session(
-            session.name.clone(),
-            Some(session.starting_dir.clone().unwrap_or(".".to_string())),
-          ) {
-            Ok(_) => {}
-            Err(e) => {
-              return Err(TmuxError::CouldNotCreateSession(e.to_string()));
-            }
-          }
-          Ok(Session {
-            name: session.name.clone(),
-            config: session,
-            base_index,  // Store it
-          })
-        }
-        true => Err(TmuxError::CouldNotCreateSession("Session already exists".to_string())),
-      },
-      Err(e) => Err(TmuxError::UnknownError(e.to_string())),
+    Session {
+      name: session.name.clone(),
+      config: session,
+      base_index,
     }
   }
 
@@ -106,8 +88,8 @@ impl Session {
   /// * `name` - Current window name (used in target specification)
   /// * `new_name` - The new name for the window
   pub fn rename_window(&self, index: usize, name: &str) -> Result<(), TmuxError> {
-    let actual_index = index + self.base_index;  // ✅ Adjust for base-index
-    match command::rename_window(actual_index, &self.name, name) {
+    // `index` is already the real tmux index; the caller adds base-index.
+    match command::rename_window(index, &self.name, name) {
       Ok(_) => Ok(()),
       Err(e) => Err(TmuxError::UnknownError(e.to_string())),
     }
@@ -198,5 +180,152 @@ impl Session {
       Ok(_) => Ok(()),
       Err(e) => Err(TmuxError::UnknownError(e.to_string())),
     }
+  }
+}
+
+/// Capabilities of the tmux backend.
+pub fn tmux_capabilities() -> BackendCapabilities {
+  BackendCapabilities {
+    explicit_window_indices: true,
+    pane_working_directories: true,
+    pane_environment_variables: false,
+    direct_process_execution: false,
+    output_capture: false,
+    wait_for_output: false,
+    attach: true,
+    reconciliation: false,
+    worktrees: false,
+    notifications: false,
+  }
+}
+
+/// tmux implementation of the [`Backend`](crate::backend::Backend) trait.
+pub struct TmuxBackend;
+
+impl TmuxBackend {
+  pub fn new() -> TmuxBackend {
+    TmuxBackend
+  }
+}
+
+impl Default for TmuxBackend {
+  fn default() -> Self {
+    Self::new()
+  }
+}
+
+impl Backend for TmuxBackend {
+  fn capabilities(&self) -> BackendCapabilities {
+    tmux_capabilities()
+  }
+
+  fn create_workspace(
+    &mut self,
+    plan: &WorkspacePlan,
+    policy: IfExists,
+  ) -> Result<CreateOutcome, BackendError> {
+    use command::*;
+    use query::*;
+
+    let exists =
+      session_exists(plan.name.clone()).map_err(|e| BackendError::CommandFailed(e.to_string()))?;
+    if exists {
+      match policy {
+        IfExists::Attach | IfExists::NoOp => {
+          return Ok(CreateOutcome::AlreadyExisted(WorkspaceHandle {
+            id: plan.name.clone(),
+          }));
+        }
+        IfExists::Fail => return Err(BackendError::AlreadyExists(plan.name.clone())),
+        IfExists::Replace => {
+          kill_session(&plan.name).map_err(|e| BackendError::CommandFailed(e.to_string()))?;
+        }
+      }
+    }
+
+    let starting_dir = plan.starting_dir.clone().unwrap_or_else(|| ".".to_string());
+    new_session(plan.name.clone(), Some(starting_dir.clone()))
+      .map_err(|e| BackendError::CommandFailed(e.to_string()))?;
+
+    let session = Session::new(SessionSchema {
+      name: plan.name.clone(),
+      starting_dir: plan.starting_dir.clone(),
+    });
+    let base_index = session.base_index;
+
+    let mut active_windows: Vec<WindowPlan> = Vec::new();
+    for (i, window) in plan.windows.iter().enumerate() {
+      let wdir = window
+        .starting_dir
+        .clone()
+        .unwrap_or_else(|| starting_dir.clone());
+      let window_idx = window.index.unwrap_or(i + base_index);
+
+      if i == 0 {
+        session
+          .respawn_window(&window_idx.to_string(), &wdir)
+          .map_err(|e| BackendError::CommandFailed(e.to_string()))?;
+        session
+          .rename_window(window_idx, &window.name)
+          .map_err(|e| BackendError::CommandFailed(e.to_string()))?;
+      } else {
+        session
+          .new_window(&window_schema(window))
+          .map_err(|e| BackendError::CommandFailed(e.to_string()))?;
+      }
+
+      if !window.panes.is_empty() {
+        for (j, pane) in window.panes.iter().enumerate() {
+          if j != 0 {
+            let vertical = matches!(pane.split, Some(SplitDirection::Vertical));
+            session
+              .split_window(&window.name, window.starting_dir.clone(), vertical)
+              .map_err(|e| BackendError::CommandFailed(e.to_string()))?;
+          }
+          if let Some(cmd) = &pane.command {
+            let command = match cmd {
+              CommandSpec::Shell(s) => s.clone(),
+            };
+            session
+              .send_keys(&window_schema(window), &command, None)
+              .map_err(|e| BackendError::CommandFailed(e.to_string()))?;
+          }
+        }
+      }
+
+      if window.active {
+        active_windows.push(window.clone());
+      }
+    }
+
+    if !active_windows.is_empty() {
+      session
+        .select_window(&window_schema(&active_windows[0]))
+        .map_err(|e| BackendError::CommandFailed(e.to_string()))?;
+    }
+
+    Ok(CreateOutcome::Created(WorkspaceHandle {
+      id: plan.name.clone(),
+    }))
+  }
+
+  fn attach(&mut self, handle: &WorkspaceHandle) -> Result<(), BackendError> {
+    // On success this execs the tmux client and never returns.
+    let err = command::attach(&SessionSchema {
+      name: handle.id.clone(),
+      starting_dir: None,
+    });
+    Err(BackendError::CommandFailed(err.to_string()))
+  }
+}
+
+/// Build a `WindowSchema` view for tmux commands that take one.
+fn window_schema(w: &WindowPlan) -> WindowSchema {
+  WindowSchema {
+    name: w.name.clone(),
+    starting_dir: w.starting_dir.clone(),
+    set_active: Some(w.active),
+    index: w.index,
+    panes: None,
   }
 }

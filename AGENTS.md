@@ -152,6 +152,30 @@ Authored a design proposal for supporting Herdr as an alternative backend alongs
 
 ---
 
+### 9. ✅ Implement Backend Trait and tmux/Herdr Backends - COMPLETED
+
+Introduced a backend-agnostic `WorkspacePlan` + `Backend` trait so muxrs can target tmux or Herdr without leaking tmux concepts into the orchestrator.
+
+**Why**: muxrs was hard-wired to tmux (`Session`, target strings, `base-index`, `send-keys`). A `Backend` trait with opaque handles and capability gating lets Herdr be a first-class backend and keeps config/extrapolation shared.
+
+**Changes made:**
+- ✅ `src/backend.rs` - `WorkspacePlan`/`WindowPlan`/`PanePlan`, opaque `WorkspaceHandle`/`WindowHandle`/`PaneHandle`, `SplitDirection`, `CommandSpec`, `BackendCapabilities`, `BackendError`, `IfExists`, `CreateOutcome`, `Backend` trait, `BackendKind`, `resolve_backend` (CLI > `MUXRS_BACKEND` > config > tmux), `create_backend`, and a `FakeBackend` for tests
+- ✅ `src/tmux.rs` - added `TmuxBackend` implementing `Backend`; `Session::new` no longer creates/errors (policy moved to the backend); fixed `base-index` double-add bug in `rename_window`
+- ✅ `src/tmux/command.rs` - added `kill_session`; removed a leftover debug `println!`
+- ✅ `src/herdr.rs` - new Herdr CLI adapter (workspace/tab/pane create, split `--direction right|down`, `pane run`, focus, attach via TUI exec)
+- ✅ `src/main.rs` - added `--backend` flag, declared modules, replaced tmux-specific orchestration with `WorkspacePlan` dispatch
+- ✅ `src/config/schema.rs` - added optional `backend` selector field to `ConfigSchema`
+- ✅ `src/config/postprocess.rs` - preserve `backend` through extrapolation
+
+**Verification**:
+- ✅ `cargo build`, `cargo clippy` (no warnings), `cargo fmt --check` clean
+- ✅ `cargo test` passes (11 tests, including plan conversion, capability validation, and `FakeBackend`)
+- ✅ End-to-end tmux run creates a session with windows/panes via `--no-attach`
+
+**Note:** Herdr backend is implemented against the documented CLI but is untested live (herdr not installed here). A Herdr extension/plugin proved unnecessary — the CLI/socket API already covers everything muxrs needs.
+
+---
+
 ## Future Tasks (Not Immediately Implemented)
 
 ### Simplifying Config Resolution

@@ -14,10 +14,7 @@
 //! - `respawn_window`: Respawns a window with a new command
 //! - `send_keys`: Sends keystrokes to a pane
 
-use std::{
-  os::unix::process::CommandExt,
-  process::Command,
-};
+use std::{os::unix::process::CommandExt, process::Command};
 
 use crate::config::schema::SessionSchema;
 
@@ -53,6 +50,24 @@ pub fn new_session(name: String, start_dir: Option<String>) -> Result<(), TmuxCo
       Ok(())
     }
     Err(e) => Err(TmuxCommandError::CouldNotCreateSession(e.to_string())),
+  }
+}
+
+/// Kills an existing tmux session by name.
+///
+/// # Arguments
+/// * `name` - Name of the session to kill
+// tmux kill-session -t {name}
+#[allow(dead_code)]
+pub fn kill_session(name: &str) -> Result<(), TmuxCommandError> {
+  match Command::new("tmux")
+    .arg("kill-session")
+    .arg("-t")
+    .arg(name)
+    .output()
+  {
+    Ok(_) => Ok(()),
+    Err(e) => Err(TmuxCommandError::UnknownError(e.to_string())),
   }
 }
 
@@ -187,11 +202,7 @@ pub fn new_window(
     .arg(path)
     .output()
   {
-    Ok(output) => {
-      let strng = String::from_utf8_lossy(&output.stdout).to_string();
-      println!("output: {}", strng);
-      Ok(())
-    }
+    Ok(_) => Ok(()),
     Err(e) => Err(TmuxCommandError::UnknownError(e.to_string())),
   }
 }
