@@ -719,6 +719,7 @@ dependencies = [
  "ron 0.11.0",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror",
  "toml",
  "tracing",

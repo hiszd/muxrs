@@ -183,6 +183,8 @@ pub enum BackendError {
   Unsupported(String),
   #[error("workspace already exists: {0}")]
   AlreadyExists(String),
+  #[error("multiple workspaces match the configured name: {0}")]
+  AmbiguousWorkspace(String),
   #[error("backend command failed: {0}")]
   CommandFailed(String),
   #[error("failed to parse backend response: {0}")]
@@ -192,30 +194,32 @@ pub enum BackendError {
 }
 
 /// What to do if the target workspace already exists.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum IfExists {
-  /// Attach to the existing workspace (do not recreate).
-  Attach,
-  /// Do nothing and report the existing workspace.
-  NoOp,
-  /// Return an error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum ExistingWorkspacePolicy {
+  /// Reuse the existing workspace without changing its contents.
+  Reuse,
+  /// Return an error instead of reusing the workspace.
   Fail,
-  /// Kill the existing workspace and recreate it.
+  /// Destroy the existing workspace and recreate it.
   Replace,
+  /// Update the existing workspace to match the plan.
+  Reconcile,
 }
 
-/// Result of [`Backend::create_workspace`].
+/// Result of [`Backend::ensure_workspace`].
 #[derive(Debug, Clone)]
-pub enum CreateOutcome {
+pub enum ApplyOutcome {
+  /// A new workspace was created and configured.
   Created(WorkspaceHandle),
-  AlreadyExisted(WorkspaceHandle),
+  /// An existing workspace was returned unchanged.
+  Reused(WorkspaceHandle),
 }
 
-impl CreateOutcome {
-  /// The handle, whether created or already existing.
+impl ApplyOutcome {
+  /// The handle, whether created or reused.
   pub fn handle(&self) -> &WorkspaceHandle {
     match self {
-      CreateOutcome::Created(h) | CreateOutcome::AlreadyExisted(h) => h,
+      ApplyOutcome::Created(h) | ApplyOutcome::Reused(h) => h,
     }
   }
 }
@@ -225,14 +229,14 @@ pub trait Backend {
   /// Report which optional features this backend supports.
   fn capabilities(&self) -> BackendCapabilities;
 
-  /// Create the workspace described by `plan`.
+  /// Ensure the workspace described by `plan` exists.
   ///
   /// Honors `policy` when a workspace with the same name already exists.
-  fn create_workspace(
+  fn ensure_workspace(
     &mut self,
     plan: &WorkspacePlan,
-    policy: IfExists,
-  ) -> Result<CreateOutcome, BackendError>;
+    policy: ExistingWorkspacePolicy,
+  ) -> Result<ApplyOutcome, BackendError>;
 
   /// Make the workspace visible to the user (attach/focus).
   ///
@@ -292,6 +296,7 @@ pub struct FakeBackend {
   pub created: Vec<WorkspacePlan>,
   pub attached: Vec<String>,
   pub caps: BackendCapabilities,
+  pub existing: bool,
 }
 
 #[cfg(test)]
@@ -301,6 +306,14 @@ impl FakeBackend {
       created: Vec::new(),
       attached: Vec::new(),
       caps: crate::tmux::TmuxBackend::new().capabilities(),
+      existing: false,
+    }
+  }
+
+  pub fn with_existing_workspace() -> Self {
+    Self {
+      existing: true,
+      ..Self::new()
     }
   }
 }
@@ -311,13 +324,24 @@ impl Backend for FakeBackend {
     self.caps
   }
 
-  fn create_workspace(
+  fn ensure_workspace(
     &mut self,
     plan: &WorkspacePlan,
-    _policy: IfExists,
-  ) -> Result<CreateOutcome, BackendError> {
+    policy: ExistingWorkspacePolicy,
+  ) -> Result<ApplyOutcome, BackendError> {
+    if self.existing {
+      return match policy {
+        ExistingWorkspacePolicy::Reuse => Ok(ApplyOutcome::Reused(WorkspaceHandle {
+          id: plan.name.clone(),
+        })),
+        ExistingWorkspacePolicy::Fail => Err(BackendError::AlreadyExists(plan.name.clone())),
+        ExistingWorkspacePolicy::Replace | ExistingWorkspacePolicy::Reconcile => {
+          Err(BackendError::Unsupported(format!("{policy:?}")))
+        }
+      };
+    }
     self.created.push(plan.clone());
-    Ok(CreateOutcome::Created(WorkspaceHandle {
+    Ok(ApplyOutcome::Created(WorkspaceHandle {
       id: plan.name.clone(),
     }))
   }
@@ -387,10 +411,26 @@ mod tests {
   fn fake_backend_records_plan_and_attach() {
     let mut b = FakeBackend::new();
     let plan = WorkspacePlan::from_config(&sample_config());
-    let out = b.create_workspace(&plan, IfExists::Attach).unwrap();
+    let out = b
+      .ensure_workspace(&plan, ExistingWorkspacePolicy::Reuse)
+      .unwrap();
     assert_eq!(out.handle().id, "proj");
     assert_eq!(b.created.len(), 1);
     b.attach(out.handle()).unwrap();
     assert_eq!(b.attached, vec!["proj".to_string()]);
+  }
+
+  #[test]
+  fn existing_workspace_policy_is_independent_of_attach() {
+    let plan = WorkspacePlan::from_config(&sample_config());
+    let mut b = FakeBackend::with_existing_workspace();
+    assert!(matches!(
+      b.ensure_workspace(&plan, ExistingWorkspacePolicy::Reuse),
+      Ok(ApplyOutcome::Reused(_))
+    ));
+    assert!(matches!(
+      b.ensure_workspace(&plan, ExistingWorkspacePolicy::Fail),
+      Err(BackendError::AlreadyExists(_))
+    ));
   }
 }

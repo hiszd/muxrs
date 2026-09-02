@@ -100,14 +100,30 @@ The plan describes the desired result, not how to produce it.
 
 ### 3. Backend trait with opaque handles
 
+The operation is an `ensure`, not an unconditional create. Workspace identity
+remains exactly the configured `session.name`; no backend may rewrite it.
+
 ```rust
+pub enum ExistingWorkspacePolicy {
+    Reuse,
+    Fail,
+    Replace,
+    Reconcile,
+}
+
+pub enum ApplyOutcome {
+    Created(WorkspaceHandle),
+    Reused(WorkspaceHandle),
+}
+
 pub trait Backend {
     fn capabilities(&self) -> BackendCapabilities;
 
-    fn create_workspace(
+    fn ensure_workspace(
         &mut self,
         plan: &WorkspacePlan,
-    ) -> Result<WorkspaceHandle, BackendError>;
+        policy: ExistingWorkspacePolicy,
+    ) -> Result<ApplyOutcome, BackendError>;
 
     fn attach(&mut self, workspace: &WorkspaceHandle) -> Result<(), BackendError>;
 }
@@ -171,13 +187,46 @@ warning that the workspace was created but not displayed.
 
 ### Existing-workspace behavior
 
-Make it explicit. Current behavior is effectively create-or-attach. Useful
-policies:
+Workspace identity remains the configured name. The default policy is `reuse`,
+and attachment is a separate visibility decision controlled by `--no-attach`.
 
-- `attach` (current)
-- `fail`
-- `reconcile`
-- `replace`
+```text
+muxrs --if-exists reuse       # default
+muxrs --if-exists fail
+muxrs --if-exists replace
+muxrs --if-exists reconcile
+```
+
+The initial implementation supports `reuse` and `fail`. `replace` and
+`reconcile` are explicit policy values but currently return an unsupported
+feature error until their process-lifecycle semantics are safe for every
+backend.
+
+`--no-attach` does not change the existence policy:
+
+| Existing? | `--no-attach` | Result |
+|---|---:|---|
+| No | No | Create, configure, attach |
+| No | Yes | Create, configure, leave detached |
+| Yes | No | Reuse, attach |
+| Yes | Yes | Reuse, leave unchanged |
+
+Existence checks are only an optimization. The backend's create operation is
+authoritative so concurrent muxrs invocations cannot both create a workspace.
+A failed lookup must be distinguishable from a backend/server error and must not
+be treated as `NotFound`.
+
+Names are never rewritten automatically. Users who need to disambiguate the
+same visible project name across directories can opt into a stable hash suffix:
+
+```json
+{"session": {"name": "%selected_directory_short%-%project_hash_short%"}}
+```
+
+`%project_hash_short%` is derived from the canonical Git root when Git mode is
+enabled, or the canonical selected directory otherwise. This keeps repeated
+invocations within the same project re-attachable while allowing intentional
+name disambiguation.
 
 ## Biggest semantic issue: commands
 

@@ -159,20 +159,23 @@ Introduced a backend-agnostic `WorkspacePlan` + `Backend` trait so muxrs can tar
 **Why**: muxrs was hard-wired to tmux (`Session`, target strings, `base-index`, `send-keys`). A `Backend` trait with opaque handles and capability gating lets Herdr be a first-class backend and keeps config/extrapolation shared.
 
 **Changes made:**
-- ✅ `src/backend.rs` - `WorkspacePlan`/`WindowPlan`/`PanePlan`, opaque `WorkspaceHandle`/`WindowHandle`/`PaneHandle`, `SplitDirection`, `CommandSpec`, `BackendCapabilities`, `BackendError`, `IfExists`, `CreateOutcome`, `Backend` trait, `BackendKind`, `resolve_backend` (CLI > `MUXRS_BACKEND` > config > tmux), `create_backend`, and a `FakeBackend` for tests
-- ✅ `src/tmux.rs` - added `TmuxBackend` implementing `Backend`; `Session::new` no longer creates/errors (policy moved to the backend); fixed `base-index` double-add bug in `rename_window`
-- ✅ `src/tmux/command.rs` - added `kill_session`; removed a leftover debug `println!`
-- ✅ `src/herdr.rs` - new Herdr CLI adapter (workspace/tab/pane create, split `--direction right|down`, `pane run`, focus, attach via TUI exec)
-- ✅ `src/main.rs` - added `--backend` flag, declared modules, replaced tmux-specific orchestration with `WorkspacePlan` dispatch
+- ✅ `src/backend.rs` - `WorkspacePlan`/`WindowPlan`/`PanePlan`, opaque `WorkspaceHandle`/`WindowHandle`/`PaneHandle`, `SplitDirection`, `CommandSpec`, `BackendCapabilities`, `BackendError`, `ExistingWorkspacePolicy`, `ApplyOutcome`, `Backend` trait, `BackendKind`, `resolve_backend` (CLI > `MUXRS_BACKEND` > config > tmux), `create_backend`, and a `FakeBackend` for tests
+- ✅ `src/tmux.rs` - added `TmuxBackend` implementing `Backend`; `Session::new` no longer creates/errors (policy moved to the backend); fixed `base-index` double-add bug in `rename_window`; creation now handles races using authoritative tmux errors
+- ✅ `src/tmux/command.rs` - added `kill_session`; all command helpers now inspect exit status; fixed initial-window respawn with `-k`; removed a leftover debug `println!`
+- ✅ `src/tmux/query.rs` - exact `has-session` lookup distinguishes missing sessions from tmux errors
+- ✅ `src/herdr.rs` - new Herdr CLI adapter (workspace/tab/pane create, split `--direction right|down`, `pane run`, focus, attach via TUI exec); lookup errors are no longer treated as absence
+- ✅ `src/main.rs` - added `--backend` and `--if-exists` flags, kept `--no-attach` independent, replaced tmux-specific orchestration with `WorkspacePlan` dispatch
 - ✅ `src/config/schema.rs` - added optional `backend` selector field to `ConfigSchema`
-- ✅ `src/config/postprocess.rs` - preserve `backend` through extrapolation
+- ✅ `src/config/postprocess.rs` - preserve `backend` through extrapolation and added opt-in `%project_hash%`/`%project_hash_short%` variables
+- ✅ `README.md` - documented backend selection, existence policies, safe reuse, and collision-resistant optional names
 
 **Verification**:
 - ✅ `cargo build`, `cargo clippy` (no warnings), `cargo fmt --check` clean
-- ✅ `cargo test` passes (11 tests, including plan conversion, capability validation, and `FakeBackend`)
-- ✅ End-to-end tmux run creates a session with windows/panes via `--no-attach`
+- ✅ `cargo test` passes (13 tests, including policy independence and stable project hash)
+- ✅ End-to-end tmux runs create sessions with windows/panes via `--no-attach`
+- ✅ Concurrent tmux invocations do not create duplicate sessions
 
-**Note:** Herdr backend is implemented against the documented CLI but is untested live (herdr not installed here). A Herdr extension/plugin proved unnecessary — the CLI/socket API already covers everything muxrs needs.
+**Note:** Herdr backend is implemented against the documented CLI but is untested live (herdr not installed here). A Herdr extension/plugin proved unnecessary — the CLI/socket API already covers everything muxrs needs. `reuse` and `fail` are implemented for `--if-exists`; `replace` and `reconcile` remain explicitly unsupported until their process-lifecycle semantics are defined safely.
 
 ---
 
@@ -191,21 +194,17 @@ Args → ArgumentConf → PathConf/ConfigConf → get_config_path → get_config
 
 ### Herdr Backend Support
 
-Tracked by `docs/design/herdr-backend-support.md`. Herdr is a terminal workspace
-manager ("the runtime your coding agents live on") whose model maps 1:1 onto
-muxrs: muxrs `session` -> Herdr **workspace**, `window` -> Herdr **tab**,
-`pane` -> Herdr **pane**. Herdr exposes stable opaque IDs (`w1`/`w1:t1`/`w1:p1`),
-a JSON CLI, and a socket API — exactly the handle model the design calls for.
-Integration should be a native muxrs Herdr backend over the CLI/socket API;
-a Herdr extension/plugin is most likely unnecessary.
+The core Herdr backend is implemented and tracked by
+`docs/design/herdr-backend-support.md`. Herdr is a terminal workspace manager
+("the runtime your coding agents live on") whose model maps 1:1 onto muxrs:
+muxrs `session` -> Herdr **workspace**, `window` -> Herdr **tab**, `pane` ->
+Herdr **pane**. Herdr exposes stable opaque IDs (`w1`/`w1:t1`/`w1:p1`), a JSON
+CLI, and a socket API — exactly the handle model the design calls for.
 
-Before implementing, follow the pre-implementation cleanup there:
-- Introduce a neutral `WorkspacePlan` instead of tmux-shaped `Session`
-- Move all `base-index`/index logic into the tmux backend
-- Stop constructing tmux target strings outside the tmux adapter
-- Introduce stable window/pane handles
-- Define `SplitDirection` and `CommandSpec` semantics (Herdr uses `right`/`down`)
-- Add a recording/fake backend for testing
+Remaining work is live Herdr validation and optional advanced capabilities such
+as replacement, reconciliation, output waits, and worktree integration. A
+Herdr extension/plugin is most likely unnecessary because the CLI/socket API
+already covers the core backend operations.
 
 Backends should be selected via `--backend` (CLI flag > config > env > default tmux). Do not default to auto-detection.
 

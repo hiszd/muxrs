@@ -12,6 +12,8 @@
 //! | `%current_directory_short%` | Basename of current directory |
 //! | `%selected_directory%` | Path from CLI argument or current directory |
 //! | `%selected_directory_short%` | Basename of selected directory |
+//! | `%project_hash%` | Stable SHA-256 hash of the canonical project root |
+//! | `%project_hash_short%` | First 12 characters of the project hash |
 //!
 //! ## Usage
 //!
@@ -19,6 +21,7 @@
 //! all variable references with their actual values based on the provided arguments.
 
 use regex::Regex;
+use sha2::{Digest, Sha256};
 
 use super::schema::{ConfigSchema, SessionSchema, WindowSchema};
 
@@ -137,21 +140,18 @@ fn find(s: String) -> Option<Vec<Capture>> {
   // capture them for replacement
   tracing::info!("finding: {:?}", s);
   match Regex::new(r"(%[^%]+%)") {
-    Ok(re) => re.captures(&s).map(|c| {
-      c.iter().enumerate().fold(Vec::new(), |acc, (i, m)| {
-        if i == 0 {
-          return acc;
-        }
-        let mut vec = acc.clone();
-        let n = m.unwrap();
-        vec.push(Capture {
-          cap: n.as_str().to_string(),
-          start: n.start(),
-          end: n.end(),
-        });
-        vec
-      })
-    }),
+    Ok(re) => {
+      let captures: Vec<Capture> = re
+        .captures_iter(&s)
+        .filter_map(|matches| matches.get(1))
+        .map(|capture| Capture {
+          cap: capture.as_str().to_string(),
+          start: capture.start(),
+          end: capture.end(),
+        })
+        .collect();
+      (!captures.is_empty()).then_some(captures)
+    }
     Err(_) => None, // Regex should always compile since it's a constant string
   }
 }
@@ -164,10 +164,30 @@ fn replace(rp: String, c: Capture, args: crate::Args) -> Result<String, Extrapol
   }
 }
 
+fn project_root(args: &crate::Args) -> Result<String, ExtrapolationError> {
+  let selected = args.path.as_deref().unwrap_or(".");
+  let root = if args.no_git {
+    std::path::PathBuf::from(selected)
+  } else {
+    match super::utils::git_path(selected) {
+      Ok(path) => std::path::PathBuf::from(path),
+      Err(_) => std::path::PathBuf::from(selected),
+    }
+  };
+  let canonical = std::fs::canonicalize(&root).unwrap_or(root);
+  Ok(canonical.to_string_lossy().into_owned())
+}
+
+fn project_hash(args: &crate::Args) -> Result<String, ExtrapolationError> {
+  let root = project_root(args)?;
+  let digest = Sha256::digest(root.as_bytes());
+  Ok(digest.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
 fn get_replacement(s: String, args: crate::Args) -> Result<String, ExtrapolationError> {
   match s.as_str() {
     "%current_directory%" => match std::env::current_dir() {
-      Ok(d) => Ok(sanitize_name(d.to_string_lossy().as_ref())),
+      Ok(d) => Ok(d.to_string_lossy().into_owned()),
       Err(e) => Err(ExtrapolationError::UnknownError(e.to_string())),
     },
     "%current_directory_short%" => {
@@ -179,12 +199,14 @@ fn get_replacement(s: String, args: crate::Args) -> Result<String, Extrapolation
       Ok(sanitize_name(v.last().unwrap()))
     }
     "%selected_directory%" => match args.path {
-      Some(s) => Ok(sanitize_name(&s)),
+      Some(s) => Ok(s),
       None => match get_replacement("%current_directory%".to_string(), args) {
         Ok(s) => Ok(s), // Already sanitized from recursive call
         Err(e) => Err(e),
       },
     },
+    "%project_hash%" => project_hash(&args),
+    "%project_hash_short%" => Ok(project_hash(&args)?.chars().take(12).collect()),
     "%selected_directory_short%" => match args.path {
       Some(s) => {
         let v: Vec<&str> = s.split("/").collect();
@@ -201,5 +223,53 @@ fn get_replacement(s: String, args: crate::Args) -> Result<String, Extrapolation
       },
     },
     _ => Err(ExtrapolationError::InvalidReplacement(s.clone())),
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn args(path: &str) -> crate::Args {
+    crate::Args {
+      config: None,
+      no_git: true,
+      debug: false,
+      no_fallback: true,
+      no_attach: true,
+      verify: false,
+      populate: false,
+      backend: None,
+      if_exists: crate::backend::ExistingWorkspacePolicy::Reuse,
+      path: Some(path.to_string()),
+    }
+  }
+
+  #[test]
+  fn project_hash_is_stable_and_short_hash_is_a_prefix() {
+    let first = project_hash(&args("/tmp")).unwrap();
+    let second = project_hash(&args("/tmp")).unwrap();
+    assert_eq!(first, second);
+    assert_eq!(first.len(), 64);
+    assert_eq!(
+      get_replacement("%project_hash_short%".to_string(), args("/tmp")).unwrap(),
+      first[..12]
+    );
+  }
+
+  #[test]
+  fn multiple_variables_are_extrapolated() {
+    let config = ConfigSchema {
+      session: SessionSchema {
+        name: "%selected_directory_short%-%project_hash_short%".to_string(),
+        starting_dir: Some("%selected_directory%".to_string()),
+      },
+      windows: Vec::new(),
+      backend: None,
+    };
+    let processed = extrapolate(config, args("/tmp")).unwrap();
+    assert_eq!(processed.session.starting_dir.as_deref(), Some("/tmp"));
+    assert!(!processed.session.name.contains('%'));
+    assert!(processed.session.name.starts_with("tmp-"));
   }
 }

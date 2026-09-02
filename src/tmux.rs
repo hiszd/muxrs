@@ -12,8 +12,8 @@
 //! It provides methods to create windows, split panes, send commands, and more.
 
 use crate::backend::{
-  Backend, BackendCapabilities, BackendError, CommandSpec, CreateOutcome, IfExists, SplitDirection,
-  WindowPlan, WorkspaceHandle, WorkspacePlan,
+  ApplyOutcome, Backend, BackendCapabilities, BackendError, CommandSpec, ExistingWorkspacePolicy,
+  SplitDirection, WindowPlan, WorkspaceHandle, WorkspacePlan,
 };
 use crate::config::schema::{SessionSchema, WindowSchema};
 
@@ -40,13 +40,10 @@ pub struct Session {
 }
 
 impl Session {
-  /// Creates a new tmux session or returns an error if it already exists.
+  /// Creates a handle for a tmux session.
   ///
-  /// # Arguments
-  /// * `session` - The session schema containing name and starting directory
-  ///
-  /// # Returns
-  /// A new `Session` instance, or TmuxError if creation fails.
+  /// Session creation is owned by [`TmuxBackend`], which applies the
+  /// configured existing-workspace policy before invoking tmux commands.
   pub fn new(session: SessionSchema) -> Session {
     let base_index = query::get_base_index();
     Session {
@@ -219,92 +216,122 @@ impl Backend for TmuxBackend {
     tmux_capabilities()
   }
 
-  fn create_workspace(
+  fn ensure_workspace(
     &mut self,
     plan: &WorkspacePlan,
-    policy: IfExists,
-  ) -> Result<CreateOutcome, BackendError> {
+    policy: ExistingWorkspacePolicy,
+  ) -> Result<ApplyOutcome, BackendError> {
     use command::*;
     use query::*;
 
-    let exists =
-      session_exists(plan.name.clone()).map_err(|e| BackendError::CommandFailed(e.to_string()))?;
-    if exists {
-      match policy {
-        IfExists::Attach | IfExists::NoOp => {
-          return Ok(CreateOutcome::AlreadyExisted(WorkspaceHandle {
-            id: plan.name.clone(),
-          }));
-        }
-        IfExists::Fail => return Err(BackendError::AlreadyExists(plan.name.clone())),
-        IfExists::Replace => {
-          kill_session(&plan.name).map_err(|e| BackendError::CommandFailed(e.to_string()))?;
-        }
+    match policy {
+      ExistingWorkspacePolicy::Replace | ExistingWorkspacePolicy::Reconcile => {
+        return Err(BackendError::Unsupported(format!("{policy:?} for the tmux backend")));
       }
+      ExistingWorkspacePolicy::Reuse | ExistingWorkspacePolicy::Fail => {}
     }
 
     let starting_dir = plan.starting_dir.clone().unwrap_or_else(|| ".".to_string());
-    new_session(plan.name.clone(), Some(starting_dir.clone()))
-      .map_err(|e| BackendError::CommandFailed(e.to_string()))?;
-
-    let session = Session::new(SessionSchema {
-      name: plan.name.clone(),
-      starting_dir: plan.starting_dir.clone(),
-    });
-    let base_index = session.base_index;
-
-    let mut active_windows: Vec<WindowPlan> = Vec::new();
-    for (i, window) in plan.windows.iter().enumerate() {
-      let wdir = window
-        .starting_dir
-        .clone()
-        .unwrap_or_else(|| starting_dir.clone());
-      let window_idx = window.index.unwrap_or(i + base_index);
-
-      if i == 0 {
-        session
-          .respawn_window(&window_idx.to_string(), &wdir)
-          .map_err(|e| BackendError::CommandFailed(e.to_string()))?;
-        session
-          .rename_window(window_idx, &window.name)
-          .map_err(|e| BackendError::CommandFailed(e.to_string()))?;
-      } else {
-        session
-          .new_window(&window_schema(window))
-          .map_err(|e| BackendError::CommandFailed(e.to_string()))?;
-      }
-
-      if !window.panes.is_empty() {
-        for (j, pane) in window.panes.iter().enumerate() {
-          if j != 0 {
-            let vertical = matches!(pane.split, Some(SplitDirection::Vertical));
-            session
-              .split_window(&window.name, window.starting_dir.clone(), vertical)
-              .map_err(|e| BackendError::CommandFailed(e.to_string()))?;
-          }
-          if let Some(cmd) = &pane.command {
-            let command = match cmd {
-              CommandSpec::Shell(s) => s.clone(),
+    let create_result = new_session(plan.name.clone(), Some(starting_dir.clone()));
+    let session = match create_result {
+      Ok(()) => Session::new(SessionSchema {
+        name: plan.name.clone(),
+        starting_dir: plan.starting_dir.clone(),
+      }),
+      Err(create_error) => {
+        // `new-session` is authoritative. Only a confirmed existing session
+        // converts this failure into Reuse/AlreadyExists; all other failures
+        // remain errors.
+        match session_exists(plan.name.clone()) {
+          Ok(true) => {
+            return match policy {
+              ExistingWorkspacePolicy::Reuse => Ok(ApplyOutcome::Reused(WorkspaceHandle {
+                id: plan.name.clone(),
+              })),
+              ExistingWorkspacePolicy::Fail => Err(BackendError::AlreadyExists(plan.name.clone())),
+              ExistingWorkspacePolicy::Replace | ExistingWorkspacePolicy::Reconcile => {
+                unreachable!("unsupported policies returned above")
+              }
             };
-            session
-              .send_keys(&window_schema(window), &command, None)
-              .map_err(|e| BackendError::CommandFailed(e.to_string()))?;
+          }
+          Ok(false) => return Err(BackendError::CommandFailed(create_error.to_string())),
+          Err(query_error) => {
+            return Err(BackendError::CommandFailed(format!(
+              "{}; could not determine whether the workspace exists: {}",
+              create_error, query_error
+            )));
           }
         }
       }
+    };
+    let base_index = session.base_index;
 
-      if window.active {
-        active_windows.push(window.clone());
+    let configuration = (|| -> Result<(), BackendError> {
+      let mut active_windows: Vec<WindowPlan> = Vec::new();
+      for (i, window) in plan.windows.iter().enumerate() {
+        let wdir = window
+          .starting_dir
+          .clone()
+          .unwrap_or_else(|| starting_dir.clone());
+        let window_idx = window.index.unwrap_or(i + base_index);
+
+        if i == 0 {
+          session
+            .respawn_window(&window_idx.to_string(), &wdir)
+            .map_err(|e| BackendError::CommandFailed(e.to_string()))?;
+          session
+            .rename_window(window_idx, &window.name)
+            .map_err(|e| BackendError::CommandFailed(e.to_string()))?;
+        } else {
+          session
+            .new_window(&window_schema(window))
+            .map_err(|e| BackendError::CommandFailed(e.to_string()))?;
+        }
+
+        if !window.panes.is_empty() {
+          for (j, pane) in window.panes.iter().enumerate() {
+            if j != 0 {
+              let vertical = matches!(pane.split, Some(SplitDirection::Vertical));
+              session
+                .split_window(&window.name, window.starting_dir.clone(), vertical)
+                .map_err(|e| BackendError::CommandFailed(e.to_string()))?;
+            }
+            if let Some(cmd) = &pane.command {
+              let command = match cmd {
+                CommandSpec::Shell(s) => s.clone(),
+              };
+              session
+                .send_keys(&window_schema(window), &command, None)
+                .map_err(|e| BackendError::CommandFailed(e.to_string()))?;
+            }
+          }
+        }
+
+        if window.active {
+          active_windows.push(window.clone());
+        }
       }
+
+      if !active_windows.is_empty() {
+        session
+          .select_window(&window_schema(&active_windows[0]))
+          .map_err(|e| BackendError::CommandFailed(e.to_string()))?;
+      }
+      Ok(())
+    })();
+
+    if let Err(error) = configuration {
+      let cleanup =
+        command::kill_session(&plan.name).map_err(|e| BackendError::CommandFailed(e.to_string()));
+      return Err(match cleanup {
+        Ok(()) => error,
+        Err(cleanup_error) => {
+          BackendError::CommandFailed(format!("{error}; cleanup failed: {cleanup_error}"))
+        }
+      });
     }
 
-    if !active_windows.is_empty() {
-      session
-        .select_window(&window_schema(&active_windows[0]))
-        .map_err(|e| BackendError::CommandFailed(e.to_string()))?;
-    }
-
-    Ok(CreateOutcome::Created(WorkspaceHandle {
+    Ok(ApplyOutcome::Created(WorkspaceHandle {
       id: plan.name.clone(),
     }))
   }

@@ -275,6 +275,7 @@ mod tests {
       no_attach: false,
       verify: false,
       backend: None,
+      if_exists: crate::backend::ExistingWorkspacePolicy::Reuse,
     };
     match get_config(args) {
       Err(e) => match e {
@@ -296,6 +297,7 @@ mod tests {
       no_attach: false,
       verify: false,
       backend: None,
+      if_exists: crate::backend::ExistingWorkspacePolicy::Reuse,
     };
     match get_config(args) {
       Err(e) => match e {
@@ -356,6 +358,7 @@ mod tests {
       no_attach: false,
       verify: false,
       backend: None,
+      if_exists: crate::backend::ExistingWorkspacePolicy::Reuse,
     };
     let conf = ArgumentConf::new(args);
     match conf.path {
@@ -376,6 +379,7 @@ mod tests {
       no_attach: false,
       verify: false,
       backend: None,
+      if_exists: crate::backend::ExistingWorkspacePolicy::Reuse,
     };
     let conf = ArgumentConf::new(args);
     match conf.path {

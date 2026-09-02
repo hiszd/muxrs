@@ -14,6 +14,8 @@ It reads `muxrs.json` from the git root or XDG config directory and creates a ne
 - **Multiple windows & panes**: Configure complex layouts with startup commands
 - **Variable extrapolation**: Use dynamic variables like `%current_directory%` in configs
 - **Automatic fallback**: Falls back to `~/.config/muxrs/muxrs.json` when no config found
+- **Multiple backends**: Supports tmux and Herdr with a shared workspace configuration
+- **Safe reuse**: Reuses an existing workspace by default and avoids rerunning startup commands
 - **Self-configuring**: Creates default config automatically if none exists
 - **Verify mode**: Validate config without creating a session
 - **Populate mode**: Generate default config file from command line
@@ -42,7 +44,9 @@ Based on the available command-line arguments:
  | `--no-git` | `-g` | Disable git mode (default: git mode is enabled) |
  | `--debug` | `-d` | Enable debug logging (shows INFO-level messages) |
  | `--no-fallback` | `-f` | Disable falling back to the default config in XDG_CONFIG_HOME |
- | `--no-attach` | `-a` | Don't attach to the tmux session after it is created |
+ | `--no-attach` | `-a` | Don't attach to the workspace after it is created |
+ | `--if-exists <POLICY>` | | What to do when the configured workspace exists: `reuse` (default) or `fail`; `replace` and `reconcile` are reserved for future support |
+ | `--backend <BACKEND>` | | Select the backend: `tmux` (default) or `herdr` |
  | `--verify` | `-v` | Check the config file for validity instead of creating the session |
  | `--populate` | `-p` | Populate the config file with default values |
  | `PATH` | (positional) | The path to the working directory |
@@ -66,7 +70,14 @@ muxrs --verify
 
 # Generate a default config file
 muxrs --populate --config ./muxrs.json
+
+# Fail instead of reusing an existing workspace
+muxrs --if-exists fail
 ```
+
+By default muxrs reuses an existing workspace with the configured name and
+attaches to it. Use `--no-attach` to leave the workspace detached; this does not
+change the reuse policy.
 
 ---
 
@@ -108,8 +119,12 @@ muxrs looks for `muxrs.json` in the following order:
 
 **SessionSchema:**
 
-- `name` (required): Name of the tmux session
+- `name` (required): Name of the workspace/session
 - `starting_dir` (optional): Default starting directory for windows
+
+**ConfigSchema:**
+
+- `backend` (optional): Backend selector (`tmux` or `herdr`). The `--backend` flag and `MUXRS_BACKEND` environment variable take precedence.
 
 **WindowSchema:**
 
@@ -250,6 +265,8 @@ muxrs supports dynamic variables in config values that are processed at runtime:
  | `%current_directory_short%` | Basename of current directory |
  | `%selected_directory%` | Path from CLI argument or current directory |
  | `%selected_directory_short%` | Basename of selected directory |
+ | `%project_hash%` | Stable SHA-256 hash of the canonical project root |
+ | `%project_hash_short%` | First 12 characters of the project hash |
 
 ### Example with Variables
 
@@ -276,6 +293,21 @@ When run from `/home/user/projects/my-app`:
 
 - Session name becomes: `my-app`
 - Starting directory becomes: `/home/user/projects/my-app`
+
+To opt into a collision-resistant name while keeping the regular project name visible:
+
+```json
+{
+  "session": {
+    "name": "%selected_directory_short%-%project_hash_short%",
+    "starting_dir": "%selected_directory%"
+  }
+}
+```
+
+The project hash is based on the canonical Git root when Git mode is enabled,
+or the canonical selected directory otherwise. Existing names are never changed
+automatically.
 
 ---
 

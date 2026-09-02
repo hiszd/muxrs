@@ -90,6 +90,13 @@ pub struct Args {
   #[arg(long)]
   pub backend: Option<String>,
 
+  /// What to do when a workspace with the configured name already exists.
+  ///
+  /// The default is to reuse the existing workspace. This option is independent
+  /// from `--no-attach`, which only controls whether the client is attached.
+  #[arg(long, value_enum, default_value = "reuse")]
+  pub if_exists: backend::ExistingWorkspacePolicy,
+
   /// Working directory path.
   ///
   /// Specifies the directory to use for config file resolution.
@@ -166,27 +173,21 @@ fn main() {
     Ok(k) => k,
     Err(e) => {
       tracing::error!("{:?}", e.to_string());
-      return;
+      std::process::exit(1);
     }
   };
 
   let mut b = backend::create_backend(kind);
   if let Err(e) = plan.validate_against(&b.capabilities()) {
-    println!("Unsupported configuration for backend '{:?}': {}", kind, e);
-    return;
+    tracing::error!("unsupported configuration for backend '{kind:?}': {e}");
+    std::process::exit(1);
   }
 
-  let policy = if args.no_attach {
-    backend::IfExists::NoOp
-  } else {
-    backend::IfExists::Attach
-  };
-
-  let outcome = match b.create_workspace(&plan, policy) {
+  let outcome = match b.ensure_workspace(&plan, args.if_exists) {
     Ok(o) => o,
     Err(e) => {
       tracing::error!("{:?}", e.to_string());
-      return;
+      std::process::exit(1);
     }
   };
 
@@ -195,9 +196,10 @@ fn main() {
     println!("Attaching to workspace: {}", plan.name);
     if let Err(e) = b.attach(&handle) {
       tracing::error!("{:?}", e.to_string());
+      std::process::exit(1);
     }
-  } else if matches!(outcome, backend::CreateOutcome::AlreadyExisted(_)) {
-    println!("A workspace named {} already exists.", plan.name);
+  } else if matches!(outcome, backend::ApplyOutcome::Reused(_)) {
+    println!("A workspace named {} already exists; reusing it.", plan.name);
   }
 }
 

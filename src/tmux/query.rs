@@ -98,18 +98,36 @@ pub fn get_windows(session: &SessionSchema) -> Result<Vec<TmuxWindow>, TmuxQuery
 // }
 
 // tmux has-session -t {name}
-/// Returns true if the session exists
+/// Returns whether the exact tmux session exists.
+///
+/// A missing session is distinct from an unavailable tmux server. The latter
+/// is returned as an error so callers do not mistake it for a race-free
+/// opportunity to create a session.
 #[allow(dead_code)]
 pub fn session_exists(name: String) -> Result<bool, TmuxQueryError> {
-  match list_sessions() {
-    Ok(v) => {
-      if v.contains(&name) {
-        Ok(true)
-      } else {
+  match Command::new("tmux")
+    .arg("has-session")
+    .arg("-t")
+    .arg(&name)
+    .output()
+  {
+    Ok(output) if output.status.success() => Ok(true),
+    Ok(output) => {
+      let stderr = String::from_utf8_lossy(&output.stderr);
+      let message = stderr.trim();
+      if message.contains("can't find session")
+        || message.contains("session not found")
+        || message.contains("no such session")
+      {
         Ok(false)
+      } else {
+        Err(TmuxQueryError::UnknownError(format!(
+          "tmux has-session failed ({}): {}",
+          output.status, message
+        )))
       }
     }
-    Err(e) => Err(e),
+    Err(e) => Err(TmuxQueryError::UnknownError(e.to_string())),
   }
 }
 
@@ -143,16 +161,20 @@ pub fn list_sessions() -> Result<Vec<String>, TmuxQueryError> {
   match Command::new("tmux")
     .arg("list-sessions")
     .arg("-F")
-    .arg("'#S'")
+    .arg("#S")
     .output()
   {
-    Ok(output) => {
+    Ok(output) if output.status.success() => {
       let strng = String::from_utf8_lossy(&output.stdout).to_string();
-      let svec: Vec<String> = strng
-        .lines()
-        .map(|s| s.to_string().replace("'", ""))
-        .collect();
-      Ok(svec)
+      Ok(strng.lines().map(str::to_string).collect())
+    }
+    Ok(output) => {
+      let stderr = String::from_utf8_lossy(&output.stderr);
+      Err(TmuxQueryError::UnknownError(format!(
+        "tmux list-sessions failed ({}): {}",
+        output.status,
+        stderr.trim()
+      )))
     }
     Err(e) => Err(TmuxQueryError::UnknownError(e.to_string())),
   }

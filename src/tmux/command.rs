@@ -14,7 +14,10 @@
 //! - `respawn_window`: Respawns a window with a new command
 //! - `send_keys`: Sends keystrokes to a pane
 
-use std::{os::unix::process::CommandExt, process::Command};
+use std::{
+  os::unix::process::CommandExt,
+  process::{Command, Output},
+};
 
 use crate::config::schema::SessionSchema;
 
@@ -25,6 +28,19 @@ pub enum TmuxCommandError {
   CouldNotCreateSession(String),
   #[error("Unknown Error: {0}")]
   UnknownError(String),
+}
+
+fn check_output(operation: &str, output: Output) -> Result<(), TmuxCommandError> {
+  if output.status.success() {
+    Ok(())
+  } else {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    Err(TmuxCommandError::UnknownError(format!(
+      "{operation} failed ({}): {}",
+      output.status,
+      stderr.trim()
+    )))
+  }
 }
 
 /// Creates a new tmux session with the given name and optional starting directory.
@@ -44,11 +60,7 @@ pub fn new_session(name: String, start_dir: Option<String>) -> Result<(), TmuxCo
     cmd.arg("-c").arg(sd);
   }
   match cmd.output() {
-    Ok(_) => {
-      // let strng = String::from_utf8_lossy(&output.stdout).to_string();
-      // println!("output: {}", strng);
-      Ok(())
-    }
+    Ok(output) => check_output("tmux new-session", output),
     Err(e) => Err(TmuxCommandError::CouldNotCreateSession(e.to_string())),
   }
 }
@@ -66,7 +78,7 @@ pub fn kill_session(name: &str) -> Result<(), TmuxCommandError> {
     .arg(name)
     .output()
   {
-    Ok(_) => Ok(()),
+    Ok(output) => check_output("tmux kill-session", output),
     Err(e) => Err(TmuxCommandError::UnknownError(e.to_string())),
   }
 }
@@ -106,11 +118,7 @@ pub fn kill_window(session_id: &str, window_id: &str) -> Result<(), TmuxCommandE
     .arg(format!("{}:{}", &session_id, &window_id))
     .output()
   {
-    Ok(_) => {
-      // let strng = String::from_utf8_lossy(&output.stdout).to_string();
-      // println!("output: {}", strng);
-      Ok(())
-    }
+    Ok(output) => check_output("tmux kill-window", output),
     Err(e) => Err(TmuxCommandError::UnknownError(e.to_string())),
   }
 }
@@ -129,11 +137,7 @@ pub fn select_window(session_id: &str, window_id: &str) -> Result<(), TmuxComman
     .arg(format!("{}:{}", &session_id, &window_id))
     .output()
   {
-    Ok(_) => {
-      // let strng = String::from_utf8_lossy(&output.stdout).to_string();
-      // println!("output: {}", strng);
-      Ok(())
-    }
+    Ok(output) => check_output("tmux select-window", output),
     Err(e) => Err(TmuxCommandError::UnknownError(e.to_string())),
   }
 }
@@ -168,11 +172,7 @@ pub fn split_window(
     .arg(if vertical { "-v" } else { "-h" })
     .output()
   {
-    Ok(_) => {
-      // let strng = String::from_utf8_lossy(&output.stdout).to_string();
-      // println!("output: {}", strng);
-      Ok(())
-    }
+    Ok(output) => check_output("tmux split-window", output),
     Err(e) => Err(TmuxCommandError::UnknownError(e.to_string())),
   }
 }
@@ -202,7 +202,7 @@ pub fn new_window(
     .arg(path)
     .output()
   {
-    Ok(_) => Ok(()),
+    Ok(output) => check_output("tmux new-window", output),
     Err(e) => Err(TmuxCommandError::UnknownError(e.to_string())),
   }
 }
@@ -223,16 +223,15 @@ pub fn rename_window(index: usize, name: &str, new_name: &str) -> Result<(), Tmu
     .arg(new_name)
     .output()
   {
-    Ok(_) => {
-      // let strng = String::from_utf8_lossy(&output.stdout).to_string();
-      // println!("output: {}", strng);
-      Ok(())
-    }
+    Ok(output) => check_output("tmux rename-window", output),
     Err(e) => Err(TmuxCommandError::UnknownError(e.to_string())),
   }
 }
 
-/// Respawns a window with a new starting directory.
+/// Respawns a window with a new starting directory, replacing its initial shell.
+///
+/// The `-k` flag is required when creating a workspace because `new-session`
+/// starts an initial shell that is still active.
 ///
 /// # Arguments
 /// * `session_id` - The session identifier
@@ -247,17 +246,14 @@ pub fn respawn_window(
 ) -> Result<(), TmuxCommandError> {
   match Command::new("tmux")
     .arg("respawn-window")
+    .arg("-k")
     .arg("-t")
     .arg(format!("{}:{}", session_id, window_id))
     .arg("-c")
     .arg(path)
     .output()
   {
-    Ok(_) => {
-      // let strng = String::from_utf8_lossy(&output.stdout).to_string();
-      // println!("output: {}", strng);
-      Ok(())
-    }
+    Ok(output) => check_output("tmux respawn-window", output),
     Err(e) => Err(TmuxCommandError::UnknownError(e.to_string())),
   }
 }
@@ -291,11 +287,7 @@ pub fn send_keys(
     .arg("C-m")
     .output()
   {
-    Ok(_) => {
-      // let strng = String::from_utf8_lossy(&output.stdout).to_string();
-      // println!("output: {}", strng);
-      Ok(())
-    }
+    Ok(output) => check_output("tmux send-keys", output),
     Err(e) => Err(TmuxCommandError::UnknownError(e.to_string())),
   }
 }

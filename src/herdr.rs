@@ -22,12 +22,17 @@ use std::process::{Command, Stdio};
 use serde_json::Value;
 
 use crate::backend::{
-  Backend, BackendCapabilities, BackendError, CommandSpec, CreateOutcome, IfExists, PanePlan,
-  SplitDirection, WorkspaceHandle, WorkspacePlan,
+  ApplyOutcome, Backend, BackendCapabilities, BackendError, CommandSpec, ExistingWorkspacePolicy,
+  PanePlan, SplitDirection, WorkspaceHandle, WorkspacePlan,
 };
 
 /// Herdr implementation of the `Backend` trait.
 pub struct HerdrBackend;
+
+enum WorkspaceLookup {
+  Found(String),
+  NotFound,
+}
 
 impl HerdrBackend {
   pub fn new() -> HerdrBackend {
@@ -58,15 +63,20 @@ impl HerdrBackend {
     if self.server_up() {
       return Ok(());
     }
-    // Start the headless server in the background.
-    let _ = Command::new("herdr")
+    Command::new("herdr")
       .arg("server")
       .stdout(Stdio::null())
       .stderr(Stdio::null())
-      .spawn();
-    // Give the server a moment to come up.
-    std::thread::sleep(std::time::Duration::from_millis(500));
-    Ok(())
+      .spawn()
+      .map_err(|e| BackendError::CommandFailed(format!("failed to start herdr server: {e}")))?;
+
+    for _ in 0..20 {
+      std::thread::sleep(std::time::Duration::from_millis(100));
+      if self.server_up() {
+        return Ok(());
+      }
+    }
+    Err(BackendError::CommandFailed("Herdr server did not become ready".to_string()))
   }
 
   /// Whether the Herdr server is reachable.
@@ -78,27 +88,36 @@ impl HerdrBackend {
       .unwrap_or(false)
   }
 
-  /// Resolve a workspace id by its label.
-  fn workspace_id_by_label(&self, label: &str) -> Result<String, BackendError> {
+  /// Look up a workspace by its configured label.
+  ///
+  /// `NotFound` is deliberately distinct from transport and response errors.
+  fn lookup_workspace(&self, label: &str) -> Result<WorkspaceLookup, BackendError> {
     let list = self.herdr(&["workspace", "list", "--json"])?;
-    let arr = list
+    let result = list
       .get("result")
-      .and_then(|r| r.as_array())
       .ok_or_else(|| BackendError::ParseError("herdr workspace list missing result".into()))?;
-    for w in arr {
-      if w.get("label").and_then(|l| l.as_str()) == Some(label)
-        && let Some(id) = w.get("workspace_id").and_then(|l| l.as_str())
-      {
-        return Ok(id.to_string());
-      }
-    }
-    Err(BackendError::ParseError(format!("herdr workspace '{label}' not found")))
-  }
+    let arr = result.as_array().or_else(|| {
+      result
+        .get("workspaces")
+        .and_then(|workspaces| workspaces.as_array())
+    });
+    let arr = arr.ok_or_else(|| {
+      BackendError::ParseError("herdr workspace list result is not an array".into())
+    })?;
 
-  fn kill_workspace(&self, label: &str) -> Result<(), BackendError> {
-    let id = self.workspace_id_by_label(label)?;
-    self.herdr(&["workspace", "close", &id])?;
-    Ok(())
+    let matches: Vec<&Value> = arr
+      .iter()
+      .filter(|w| w.get("label").and_then(|l| l.as_str()) == Some(label))
+      .collect();
+    match matches.as_slice() {
+      [] => Ok(WorkspaceLookup::NotFound),
+      [workspace] => workspace
+        .get("workspace_id")
+        .and_then(|id| id.as_str())
+        .map(|id| WorkspaceLookup::Found(id.to_string()))
+        .ok_or_else(|| BackendError::ParseError("workspace is missing workspace_id".into())),
+      _ => Err(BackendError::AmbiguousWorkspace(label.to_string())),
+    }
   }
 
   /// Split-direction vocabulary: Herdr uses `right` (side-by-side) / `down` (stacked).
@@ -126,33 +145,27 @@ impl Backend for HerdrBackend {
       output_capture: true,
       wait_for_output: true,
       attach: true,
-      reconciliation: true,
+      reconciliation: false,
       worktrees: true,
       notifications: true,
     }
   }
 
-  fn create_workspace(
+  fn ensure_workspace(
     &mut self,
     plan: &WorkspacePlan,
-    policy: IfExists,
-  ) -> Result<CreateOutcome, BackendError> {
+    policy: ExistingWorkspacePolicy,
+  ) -> Result<ApplyOutcome, BackendError> {
+    match policy {
+      ExistingWorkspacePolicy::Replace | ExistingWorkspacePolicy::Reconcile => {
+        return Err(BackendError::Unsupported(format!("{policy:?} for the Herdr backend")));
+      }
+      ExistingWorkspacePolicy::Reuse | ExistingWorkspacePolicy::Fail => {}
+    }
     self.ensure_server()?;
 
-    let exists = self.workspace_id_by_label(&plan.name).is_ok();
-    if exists {
-      match policy {
-        IfExists::Attach | IfExists::NoOp => {
-          let id = self.workspace_id_by_label(&plan.name)?;
-          return Ok(CreateOutcome::AlreadyExisted(WorkspaceHandle { id }));
-        }
-        IfExists::Fail => return Err(BackendError::AlreadyExists(plan.name.clone())),
-        IfExists::Replace => self.kill_workspace(&plan.name)?,
-      }
-    }
-
     let starting_dir = plan.starting_dir.clone().unwrap_or_else(|| ".".to_string());
-    let created = self.herdr(&[
+    let created = match self.herdr(&[
       "workspace",
       "create",
       "--cwd",
@@ -160,62 +173,96 @@ impl Backend for HerdrBackend {
       "--label",
       &plan.name,
       "--no-focus",
-    ])?;
+    ]) {
+      Ok(response) => response,
+      Err(create_error) => match self.lookup_workspace(&plan.name) {
+        Ok(WorkspaceLookup::Found(id)) => {
+          return match policy {
+            ExistingWorkspacePolicy::Reuse => Ok(ApplyOutcome::Reused(WorkspaceHandle { id })),
+            ExistingWorkspacePolicy::Fail => Err(BackendError::AlreadyExists(plan.name.clone())),
+            ExistingWorkspacePolicy::Replace | ExistingWorkspacePolicy::Reconcile => {
+              unreachable!("unsupported policies returned above")
+            }
+          };
+        }
+        Ok(WorkspaceLookup::NotFound) => return Err(create_error),
+        Err(lookup_error) => {
+          return Err(BackendError::CommandFailed(format!(
+            "{create_error}; could not determine whether the workspace exists: {lookup_error}"
+          )));
+        }
+      },
+    };
     let workspace_id = json_str(&created, &["result", "workspace", "workspace_id"])?;
     let root_tab = json_str(&created, &["result", "tab", "tab_id"])?;
     let root_pane = json_str(&created, &["result", "root_pane", "pane_id"])?;
 
-    let mut active_tab: Option<String> = None;
+    let configuration = (|| -> Result<(), BackendError> {
+      let mut active_tab: Option<String> = None;
 
-    for (i, window) in plan.windows.iter().enumerate() {
-      let (tab_id, mut cur_pane) = if i == 0 {
-        // Reuse the auto-created root tab for the first window.
-        self.herdr(&["tab", "rename", &root_tab, &window.name])?;
-        (root_tab.clone(), root_pane.clone())
-      } else {
-        let wdir = window
-          .starting_dir
-          .clone()
-          .unwrap_or_else(|| starting_dir.clone());
-        let t = self.herdr(&[
-          "tab",
-          "create",
-          "--workspace",
-          &workspace_id,
-          "--cwd",
-          &wdir,
-          "--label",
-          &window.name,
-          "--no-focus",
-        ])?;
-        let tid = json_str(&t, &["result", "tab", "tab_id"])?;
-        let pid = json_str(&t, &["result", "root_pane", "pane_id"])?;
-        (tid, pid)
-      };
+      for (i, window) in plan.windows.iter().enumerate() {
+        let (tab_id, mut cur_pane) = if i == 0 {
+          // Reuse the auto-created root tab for the first window.
+          self.herdr(&["tab", "rename", &root_tab, &window.name])?;
+          (root_tab.clone(), root_pane.clone())
+        } else {
+          let wdir = window
+            .starting_dir
+            .clone()
+            .unwrap_or_else(|| starting_dir.clone());
+          let t = self.herdr(&[
+            "tab",
+            "create",
+            "--workspace",
+            &workspace_id,
+            "--cwd",
+            &wdir,
+            "--label",
+            &window.name,
+            "--no-focus",
+          ])?;
+          let tid = json_str(&t, &["result", "tab", "tab_id"])?;
+          let pid = json_str(&t, &["result", "root_pane", "pane_id"])?;
+          (tid, pid)
+        };
 
-      for (j, pane) in window.panes.iter().enumerate() {
-        if j != 0 {
-          cur_pane = split_pane(self, &cur_pane, pane)?;
+        for (j, pane) in window.panes.iter().enumerate() {
+          if j != 0 {
+            cur_pane = split_pane(self, &cur_pane, pane)?;
+          }
+          if let Some(cmd) = &pane.command {
+            let command = match cmd {
+              CommandSpec::Shell(s) => s.clone(),
+            };
+            self.herdr(&["pane", "run", &cur_pane, &command])?;
+          }
         }
-        if let Some(cmd) = &pane.command {
-          let command = match cmd {
-            CommandSpec::Shell(s) => s.clone(),
-          };
-          self.herdr(&["pane", "run", &cur_pane, &command])?;
+
+        if window.active {
+          active_tab = Some(tab_id);
         }
       }
 
-      if window.active {
-        active_tab = Some(tab_id);
+      if let Some(tab) = active_tab {
+        self.herdr(&["tab", "focus", &tab])?;
+        self.herdr(&["workspace", "focus", &workspace_id])?;
       }
+      Ok(())
+    })();
+
+    if let Err(error) = configuration {
+      let cleanup = self
+        .herdr(&["workspace", "close", &workspace_id])
+        .map(|_| ());
+      return Err(match cleanup {
+        Ok(()) => error,
+        Err(cleanup_error) => {
+          BackendError::CommandFailed(format!("{error}; cleanup failed: {cleanup_error}"))
+        }
+      });
     }
 
-    if let Some(tab) = active_tab {
-      self.herdr(&["tab", "focus", &tab])?;
-      self.herdr(&["workspace", "focus", &workspace_id])?;
-    }
-
-    Ok(CreateOutcome::Created(WorkspaceHandle { id: workspace_id }))
+    Ok(ApplyOutcome::Created(WorkspaceHandle { id: workspace_id }))
   }
 
   fn attach(&mut self, handle: &WorkspaceHandle) -> Result<(), BackendError> {
