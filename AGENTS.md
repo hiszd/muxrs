@@ -209,7 +209,7 @@ reconciliation, output waits, and worktree integration. A Herdr
 extension/plugin is most likely unnecessary because the CLI/socket API already
 covers the core backend operations.
 
-Backends should be selected via `--backend` (CLI flag > config > env > default tmux). Do not default to auto-detection.
+Backends should be selected via `--backend` (CLI flag > `MUXRS_BACKEND` > config > default tmux). Selector names are case-insensitive. Invalid CLI selectors fail normal execution; invalid environment selectors are ignored; invalid config selectors warn and fall back to tmux. `--verify` warns about every invalid selector but still succeeds, without checking backend installation. Do not default to auto-detection.
 
 ---
 

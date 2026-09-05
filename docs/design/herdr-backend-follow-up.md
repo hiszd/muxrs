@@ -37,8 +37,12 @@ These are not follow-up objectives:
 - `%project_hash%` and `%project_hash_short%` are opt-in naming variables.
 - A Herdr extension/plugin is not required for the core integration. Herdr's
   CLI and socket API are the intended integration surfaces.
-- Backend selection remains explicit: `--backend`, config, environment, then
-  the tmux default. Do not add backend auto-detection as the default.
+- Backend selection remains explicit: `--backend`, `MUXRS_BACKEND`, config, then
+  the tmux default. CLI selectors are case-insensitive and invalid CLI values
+  fail normal execution. Invalid environment values are ignored, while invalid
+  config values warn and fall back to tmux. During `--verify`, every invalid
+  selector emits a warning but verification still succeeds; backend
+  installation is not checked. Do not add backend auto-detection as the default.
 
 ## Objective 1: Validate the backend against a real Herdr installation
 

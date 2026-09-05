@@ -124,7 +124,7 @@ muxrs looks for `muxrs.json` in the following order:
 
 **ConfigSchema:**
 
-- `backend` (optional): Backend selector (`tmux` or `herdr`). The `--backend` flag and `MUXRS_BACKEND` environment variable take precedence.
+- `backend` (optional): Backend selector (`tmux` or `herdr`). Backend selection precedence is `--backend` > `MUXRS_BACKEND` > config > `tmux`. Selector names are case-insensitive. Invalid CLI selectors fail; invalid environment selectors are ignored; invalid config selectors warn and fall back to `tmux`. In `--verify` mode, every invalid selector produces a warning but verification still succeeds.
 
 **WindowSchema:**
 

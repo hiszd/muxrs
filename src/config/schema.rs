@@ -13,7 +13,8 @@ pub struct ConfigSchema {
   #[serde(default)]
   pub windows: Vec<WindowSchema>,
   /// Optional backend selector: "tmux" (default) or "herdr".
-  /// CLI flag and `MUXRS_BACKEND` env var take precedence.
+  /// Selection precedence is CLI flag, `MUXRS_BACKEND` environment variable,
+  /// then this field. Selector names are case-insensitive.
   #[serde(default)]
   pub backend: Option<String>,
 }

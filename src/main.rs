@@ -121,13 +121,14 @@ fn main() {
       .init();
   } else {
     tracing_subscriber::fmt()
-      .with_env_filter(tracing_subscriber::EnvFilter::new("ERROR"))
+      .with_env_filter(tracing_subscriber::EnvFilter::new("WARN"))
       .init();
   }
 
   if args.verify {
     match config::get_config(args.clone()) {
-      Ok(_) => {
+      Ok(config) => {
+        backend::warn_invalid_backend_selectors(&args, &config);
         println!("Config is valid");
         return;
       }

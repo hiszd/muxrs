@@ -385,8 +385,12 @@ muxrs --backend tmux
 muxrs --backend herdr
 ```
 
-Backend selection priority: CLI flag > config setting > env var > default tmux.
-Do not default to auto-detection.
+Backend selection priority: CLI flag > `MUXRS_BACKEND` environment variable >
+config setting > default tmux. An invalid CLI selector is an error; invalid
+environment selectors are ignored; invalid config selectors produce a warning
+and fall back to tmux. Selector names are case-insensitive. `--verify` warns
+about every invalid selector but still succeeds, and does not check whether a
+backend is installed or usable. Do not default to auto-detection.
 
 ## Pre-implementation cleanup
 

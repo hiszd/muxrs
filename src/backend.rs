@@ -264,22 +264,75 @@ impl BackendKind {
 }
 
 /// Resolve which backend to use: CLI flag > env var > config > default tmux.
+///
+/// An invalid CLI selector is an error. Invalid environment selectors are
+/// ignored silently, while invalid config selectors are ignored with a warning.
 pub fn resolve_backend(
   args: &crate::Args,
   config: &ConfigSchema,
 ) -> Result<BackendKind, BackendError> {
-  if let Some(b) = &args.backend {
-    return BackendKind::parse(b);
+  let env_backend = std::env::var("MUXRS_BACKEND").ok();
+  resolve_backend_with_env(args, config, env_backend.as_deref())
+}
+
+fn resolve_backend_with_env(
+  args: &crate::Args,
+  config: &ConfigSchema,
+  env_backend: Option<&str>,
+) -> Result<BackendKind, BackendError> {
+  if let Some(selector) = &args.backend {
+    return BackendKind::parse(selector);
   }
-  if let Ok(b) = std::env::var("MUXRS_BACKEND")
-    && !b.is_empty()
+
+  if let Some(selector) = env_backend.filter(|selector| !selector.is_empty())
+    && let Ok(backend) = BackendKind::parse(selector)
   {
-    return BackendKind::parse(&b);
+    return Ok(backend);
   }
-  if let Some(b) = &config.backend {
-    return BackendKind::parse(b);
+
+  if let Some(selector) = &config.backend {
+    match BackendKind::parse(selector) {
+      Ok(backend) => return Ok(backend),
+      Err(error) => tracing::warn!(
+        "ignoring invalid config backend selector '{selector}': {error}; falling back to tmux"
+      ),
+    }
   }
+
   Ok(BackendKind::Tmux)
+}
+
+/// Warn about every invalid backend selector present in the invocation.
+///
+/// This is used by `--verify`, which validates selector syntax without letting
+/// invalid selectors make an otherwise valid configuration fail.
+pub fn warn_invalid_backend_selectors(args: &crate::Args, config: &ConfigSchema) {
+  let env_backend = std::env::var("MUXRS_BACKEND").ok();
+  warn_invalid_backend_selectors_with_env(args, config, env_backend.as_deref());
+}
+
+fn warn_invalid_backend_selectors_with_env(
+  args: &crate::Args,
+  config: &ConfigSchema,
+  env_backend: Option<&str>,
+) {
+  if let Some(selector) = &args.backend
+    && let Err(error) = BackendKind::parse(selector)
+  {
+    tracing::warn!("invalid CLI backend selector '{selector}': {error}");
+  }
+
+  if let Some(selector) = env_backend.filter(|selector| !selector.is_empty())
+    && let Err(error) = BackendKind::parse(selector)
+  {
+    tracing::warn!("invalid MUXRS_BACKEND selector '{selector}': {error}");
+  }
+
+  if let Some(selector) = &config.backend
+    && let Err(error) = BackendKind::parse(selector)
+  {
+    tracing::warn!("invalid config backend selector '{selector}': {error}");
+  }
 }
 
 /// Construct a backend by kind.
@@ -297,6 +350,13 @@ pub struct FakeBackend {
   pub attached: Vec<String>,
   pub caps: BackendCapabilities,
   pub existing: bool,
+}
+
+#[cfg(test)]
+impl Default for FakeBackend {
+  fn default() -> Self {
+    Self::new()
+  }
 }
 
 #[cfg(test)]
@@ -432,5 +492,72 @@ mod tests {
       b.ensure_workspace(&plan, ExistingWorkspacePolicy::Fail),
       Err(BackendError::AlreadyExists(_))
     ));
+  }
+
+  fn backend_args(selector: Option<&str>) -> crate::Args {
+    crate::Args {
+      config: None,
+      no_git: false,
+      debug: false,
+      no_fallback: false,
+      no_attach: true,
+      verify: false,
+      populate: false,
+      backend: selector.map(str::to_string),
+      if_exists: ExistingWorkspacePolicy::Reuse,
+      path: None,
+    }
+  }
+
+  #[test]
+  fn backend_selection_prefers_environment_over_config() {
+    let args = backend_args(None);
+    let config = ConfigSchema {
+      backend: Some("tmux".into()),
+      ..sample_config()
+    };
+    assert_eq!(
+      resolve_backend_with_env(&args, &config, Some("HERDR")).unwrap(),
+      BackendKind::Herdr
+    );
+  }
+
+  #[test]
+  fn invalid_environment_selector_falls_back_to_config() {
+    let args = backend_args(None);
+    let config = ConfigSchema {
+      backend: Some("herdr".into()),
+      ..sample_config()
+    };
+    assert_eq!(
+      resolve_backend_with_env(&args, &config, Some("invalid")).unwrap(),
+      BackendKind::Herdr
+    );
+  }
+
+  #[test]
+  fn empty_environment_selector_is_unset() {
+    let args = backend_args(None);
+    let config = ConfigSchema {
+      backend: Some("herdr".into()),
+      ..sample_config()
+    };
+    assert_eq!(resolve_backend_with_env(&args, &config, Some("")).unwrap(), BackendKind::Herdr);
+  }
+
+  #[test]
+  fn invalid_config_selector_falls_back_to_tmux() {
+    let args = backend_args(None);
+    let config = ConfigSchema {
+      backend: Some("invalid".into()),
+      ..sample_config()
+    };
+    assert_eq!(resolve_backend_with_env(&args, &config, None).unwrap(), BackendKind::Tmux);
+  }
+
+  #[test]
+  fn invalid_cli_selector_is_an_error() {
+    let args = backend_args(Some("invalid"));
+    assert!(resolve_backend_with_env(&args, &sample_config(), None).is_err());
   }
 }
