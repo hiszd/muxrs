@@ -175,7 +175,7 @@ Introduced a backend-agnostic `WorkspacePlan` + `Backend` trait so muxrs can tar
 - ✅ End-to-end tmux runs create sessions with windows/panes via `--no-attach`
 - ✅ Concurrent tmux invocations do not create duplicate sessions
 
-**Note:** Herdr backend is implemented against the documented CLI but is untested live (herdr not installed here). A Herdr extension/plugin proved unnecessary — the CLI/socket API already covers everything muxrs needs. `reuse` and `fail` are implemented for `--if-exists`; `replace` and `reconcile` remain explicitly unsupported until their process-lifecycle semantics are defined safely.
+**Note:** Herdr backend is implemented against the official Herdr 0.8.2 CLI documentation but remains untested live against the installed binary. The documentation confirms that the CLI/socket API covers the core muxrs integration; a Herdr extension/plugin is unnecessary. `reuse` and `fail` are implemented for `--if-exists`; `replace` and `reconcile` remain explicitly unsupported until their process-lifecycle semantics are defined safely.
 
 ---
 

@@ -46,8 +46,19 @@ These are not follow-up objectives:
 
 ## Objective 1: Validate the backend against a real Herdr installation
 
-The current environment does not have Herdr installed, so the adapter has not
-been exercised against a live server. This is the highest-priority follow-up.
+The official Herdr documentation currently publishes version 0.8.2 and
+confirms the CLI and socket surfaces used by the adapter. The adapter still
+needs live validation against the installed binary because documentation does
+not prove that the local executable, server lifecycle, or response details
+match the assumptions in this repository. This remains the highest-priority
+follow-up.
+
+Relevant upstream references:
+
+- [CLI reference](https://herdr.dev/docs/cli-reference/)
+- [Socket API](https://herdr.dev/docs/socket-api/)
+- [Agent automation](https://herdr.dev/docs/agent-automation/)
+- [Session state and restore](https://herdr.dev/docs/session-state/)
 
 ### Prerequisites
 
@@ -55,7 +66,9 @@ been exercised against a live server. This is the highest-priority follow-up.
 - Record the Herdr version used for validation.
 - Use an isolated test project and workspace name.
 - Do not stop or modify a user's existing Herdr server/session.
-- Prefer a dedicated named Herdr session if the CLI supports isolating one.
+- Prefer a dedicated named Herdr session for isolation; Herdr documents named
+  sessions as separate runtime namespaces with their own panes, sockets, and
+  persisted state.
 
 ### Validate the installed API first
 
@@ -64,21 +77,32 @@ Capture the installed interface and schema:
 ```bash
 herdr --version
 herdr --help
-herdr api schema --json > /tmp/herdr-api.schema.json
+herdr status
+herdr api schema --json --output /tmp/herdr-api.schema.json
 ```
 
 Compare the installed CLI and schema with the assumptions in `src/herdr.rs`,
 particularly:
 
 - `workspace create --cwd --label --no-focus`;
-- `workspace list --json`;
+- `workspace list` (the documented command; do not assume a `--json` flag);
 - `workspace close <workspace-id>`;
 - `tab create --workspace --cwd --label --no-focus`;
 - `tab rename` and `tab focus`;
 - `pane split --pane --direction --cwd --env --no-focus`;
-- `pane run <pane> <command>`;
+- `pane run <pane> <command>` (atomic command text plus Enter);
+- `pane read <pane> --source recent-unwrapped --lines <n>`;
+- `pane wait-output <pane> --match <text>` or `--regex <pattern>`;
 - `workspace focus <workspace-id>`;
 - the JSON paths used for returned workspace, tab, root-pane, and pane IDs.
+
+The documented creation response paths are:
+
+- workspace: `.result.workspace.workspace_id`;
+- initial tab: `.result.tab.tab_id`;
+- initial root pane: `.result.root_pane.pane_id`;
+- newly created tab: `.result.tab.tab_id`;
+- newly split pane: `.result.pane.pane_id`.
 
 ### Basic lifecycle test
 
@@ -90,8 +114,11 @@ Run muxrs with a minimal config and `--backend herdr --no-attach`. Verify:
 4. The first tab and root pane are created.
 5. The expected command runs in the root pane.
 6. The process remains alive after muxrs exits.
-7. `herdr workspace list` and `herdr pane read` show the expected state.
+7. `herdr workspace list` and `herdr pane read <pane>
+   --source recent-unwrapped` show the expected state.
 8. No unexpected client is attached or focused when `--no-attach` is used.
+9. `pane run` submits the command text and Enter atomically, and the command
+   runs in the intended pane.
 
 ### Reuse and failure-policy tests
 
@@ -121,7 +148,8 @@ Use multiple windows and panes. Verify:
 - `Vertical` maps to Herdr `down`;
 - command text is sent to the intended pane;
 - active-tab selection is correct;
-- `--no-focus` prevents intermediate creation operations from stealing focus.
+- Herdr creation commands leave focus unchanged by default; muxrs passes
+  `--no-focus` explicitly so intermediate operations cannot steal focus.
 
 ### Race test
 
@@ -237,11 +265,15 @@ them.
 ## Objective 5: Confirm partial-creation cleanup semantics
 
 The adapters attempt to clean up a workspace when configuration fails after
-workspace creation. Validate that this is safe for Herdr:
+workspace creation. The Herdr documentation states that `workspace close`
+closes Herdr state, while `herdr server stop` stops the server and its pane
+processes. Validate the precise process behavior of workspace cleanup before
+relying on it:
 
-- Does `workspace close` stop/close all associated panes and processes?
-- Does it only remove Herdr state while leaving processes alive?
-- Is there a separate command needed to stop pane processes?
+- Does `workspace close` stop/close all associated panes and processes, or only
+  remove Herdr state?
+- Is there a separate command needed to stop pane processes after closing a
+  workspace?
 - Does closing the workspace affect linked worktrees or other workspaces?
 
 If `workspace close` is not sufficient, do not claim full cleanup. Either use the
