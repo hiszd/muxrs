@@ -201,10 +201,13 @@ muxrs `session` -> Herdr **workspace**, `window` -> Herdr **tab**, `pane` ->
 Herdr **pane**. Herdr exposes stable opaque IDs (`w1`/`w1:t1`/`w1:p1`), a JSON
 CLI, and a socket API — exactly the handle model the design calls for.
 
-Remaining work is live Herdr validation and optional advanced capabilities such
-as replacement, reconciliation, output waits, and worktree integration. A
-Herdr extension/plugin is most likely unnecessary because the CLI/socket API
-already covers the core backend operations.
+Remaining work is tracked in `docs/design/herdr-backend-follow-up.md` and
+includes live Herdr validation, CLI/API contract hardening, first-tab directory
+handling, pane cwd/environment schema support, cleanup semantics, capability
+accuracy, and optional advanced capabilities such as replacement,
+reconciliation, output waits, and worktree integration. A Herdr
+extension/plugin is most likely unnecessary because the CLI/socket API already
+covers the core backend operations.
 
 Backends should be selected via `--backend` (CLI flag > config > env > default tmux). Do not default to auto-detection.
 
