@@ -478,4 +478,32 @@ mod tests {
     let result = serde_json::from_value::<HerdrResponse<PaneSplitResult>>(Value::Null);
     assert!(result.is_err());
   }
+
+  #[test]
+  fn malformed_creation_response_is_rejected() {
+    let result =
+      serde_json::from_value::<HerdrResponse<WorkspaceCreateResult>>(serde_json::json!({
+        "result": {
+          "workspace": {
+            "label": "api"
+          },
+          "tab": {
+            "tab_id": "w1:t1"
+          },
+          "root_pane": {
+            "pane_id": "w1:p1"
+          }
+        }
+      }));
+    assert!(result.is_err());
+  }
+
+  #[test]
+  fn advanced_external_features_are_not_reported_as_muxrs_capabilities() {
+    let capabilities = HerdrBackend::new().capabilities();
+    assert!(!capabilities.output_capture);
+    assert!(!capabilities.wait_for_output);
+    assert!(!capabilities.worktrees);
+    assert!(!capabilities.notifications);
+  }
 }

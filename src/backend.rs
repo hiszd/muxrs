@@ -500,6 +500,16 @@ mod tests {
   }
 
   #[test]
+  fn rejects_pane_environment_for_tmux_but_accepts_it_for_herdr() {
+    let mut plan = WorkspacePlan::from_config(&sample_config());
+    plan.windows[0].panes[0].env = vec![("RUST_LOG".into(), "debug".into())];
+    let tmux_caps = crate::tmux::TmuxBackend::new().capabilities();
+    let herdr_caps = crate::herdr::HerdrBackend::new().capabilities();
+    assert!(plan.validate_against(&tmux_caps).is_err());
+    assert!(plan.validate_against(&herdr_caps).is_ok());
+  }
+
+  #[test]
   fn fake_backend_records_plan_and_attach() {
     let mut b = FakeBackend::new();
     let plan = WorkspacePlan::from_config(&sample_config());

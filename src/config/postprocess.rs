@@ -265,6 +265,7 @@ fn get_replacement(s: String, args: crate::Args) -> Result<String, Extrapolation
 #[cfg(test)]
 mod tests {
   use super::*;
+  use std::collections::BTreeMap;
 
   fn args(path: &str) -> crate::Args {
     crate::Args {
@@ -307,5 +308,36 @@ mod tests {
     assert_eq!(processed.session.starting_dir.as_deref(), Some("/tmp"));
     assert!(!processed.session.name.contains('%'));
     assert!(processed.session.name.starts_with("tmp-"));
+  }
+
+  #[test]
+  fn pane_fields_are_extrapolated() {
+    let mut env = BTreeMap::new();
+    env.insert("PROJECT_DIR".to_string(), "%selected_directory%".to_string());
+    let config = ConfigSchema {
+      session: SessionSchema {
+        name: "project".to_string(),
+        starting_dir: Some("/tmp".to_string()),
+      },
+      windows: vec![WindowSchema {
+        name: "tests".to_string(),
+        starting_dir: None,
+        set_active: None,
+        index: None,
+        panes: Some(vec![PaneSchema {
+          command: Some("cd %selected_directory%".to_string()),
+          is_vertical_split: None,
+          starting_dir: Some("%selected_directory%/tests".to_string()),
+          env: Some(env),
+        }]),
+      }],
+      backend: None,
+    };
+
+    let processed = extrapolate(config, args("/tmp/project")).unwrap();
+    let pane = &processed.windows[0].panes.as_ref().unwrap()[0];
+    assert_eq!(pane.command.as_deref(), Some("cd /tmp/project"));
+    assert_eq!(pane.starting_dir.as_deref(), Some("/tmp/project/tests"));
+    assert_eq!(pane.env.as_ref().unwrap()["PROJECT_DIR"], "/tmp/project");
   }
 }
