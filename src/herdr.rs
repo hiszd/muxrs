@@ -19,7 +19,11 @@
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 
+use fs2::FileExt;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use crate::backend::{
   ApplyOutcome, Backend, BackendCapabilities, BackendError, CommandSpec, ExistingWorkspacePolicy,
@@ -32,6 +36,45 @@ pub struct HerdrBackend;
 enum WorkspaceLookup {
   Found(String),
   NotFound,
+}
+
+#[derive(Debug, Deserialize)]
+struct HerdrResponse<T> {
+  result: T,
+}
+
+#[derive(Debug, Deserialize)]
+struct WorkspaceListResult {
+  workspaces: Vec<WorkspaceSummary>,
+}
+
+#[derive(Debug, Deserialize)]
+struct WorkspaceSummary {
+  workspace_id: String,
+  label: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct WorkspaceCreateResult {
+  workspace: WorkspaceSummary,
+  tab: TabSummary,
+  root_pane: PaneSummary,
+}
+
+#[derive(Debug, Deserialize)]
+struct TabCreateResult {
+  tab: TabSummary,
+  root_pane: PaneSummary,
+}
+
+#[derive(Debug, Deserialize)]
+struct TabSummary {
+  tab_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct PaneSummary {
+  pane_id: String,
 }
 
 impl HerdrBackend {
@@ -54,8 +97,32 @@ impl HerdrBackend {
       )));
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
-    serde_json::from_str(&stdout)
-      .map_err(|e| BackendError::ParseError(format!("invalid herdr JSON ({e}): {stdout}")))
+    if stdout.trim().is_empty() {
+      // Herdr's pane run command succeeds without a response body. Commands
+      // whose results are required by the adapter still fail later when their
+      // expected fields are extracted from this null value.
+      return Ok(Value::Null);
+    }
+    serde_json::from_str(&stdout).map_err(|e| {
+      BackendError::ParseError(format!(
+        "herdr {} returned invalid JSON ({e}): {stdout:?}",
+        args.join(" ")
+      ))
+    })
+  }
+
+  /// Parse a successful Herdr response into a typed result.
+  fn herdr_typed<T>(&self, args: &[&str]) -> Result<T, BackendError>
+  where
+    T: DeserializeOwned,
+  {
+    let value = self.herdr(args)?;
+    serde_json::from_value(value).map_err(|error| {
+      BackendError::ParseError(format!(
+        "herdr {} returned an unexpected response shape: {error}",
+        args.join(" ")
+      ))
+    })
   }
 
   /// Ensure the Herdr server is running; start it headless if not.
@@ -82,7 +149,7 @@ impl HerdrBackend {
   /// Whether the Herdr server is reachable.
   fn server_up(&self) -> bool {
     Command::new("herdr")
-      .args(["workspace", "list", "--json"])
+      .args(["workspace", "list"])
       .output()
       .map(|o| o.status.success())
       .unwrap_or(false)
@@ -92,32 +159,41 @@ impl HerdrBackend {
   ///
   /// `NotFound` is deliberately distinct from transport and response errors.
   fn lookup_workspace(&self, label: &str) -> Result<WorkspaceLookup, BackendError> {
-    let list = self.herdr(&["workspace", "list", "--json"])?;
-    let result = list
-      .get("result")
-      .ok_or_else(|| BackendError::ParseError("herdr workspace list missing result".into()))?;
-    let arr = result.as_array().or_else(|| {
-      result
-        .get("workspaces")
-        .and_then(|workspaces| workspaces.as_array())
-    });
-    let arr = arr.ok_or_else(|| {
-      BackendError::ParseError("herdr workspace list result is not an array".into())
-    })?;
-
-    let matches: Vec<&Value> = arr
+    let response: HerdrResponse<WorkspaceListResult> = self.herdr_typed(&["workspace", "list"])?;
+    let matches: Vec<&WorkspaceSummary> = response
+      .result
+      .workspaces
       .iter()
-      .filter(|w| w.get("label").and_then(|l| l.as_str()) == Some(label))
+      .filter(|workspace| workspace.label == label)
       .collect();
     match matches.as_slice() {
       [] => Ok(WorkspaceLookup::NotFound),
-      [workspace] => workspace
-        .get("workspace_id")
-        .and_then(|id| id.as_str())
-        .map(|id| WorkspaceLookup::Found(id.to_string()))
-        .ok_or_else(|| BackendError::ParseError("workspace is missing workspace_id".into())),
+      [workspace] => Ok(WorkspaceLookup::Found(workspace.workspace_id.clone())),
       _ => Err(BackendError::AmbiguousWorkspace(label.to_string())),
     }
+  }
+
+  /// Create a tab and return its tab and root-pane IDs.
+  fn create_tab(
+    &self,
+    workspace_id: &str,
+    cwd: &str,
+    label: &str,
+    env: &[(String, String)],
+  ) -> Result<(String, String), BackendError> {
+    let base_args =
+      ["tab", "create", "--workspace", workspace_id, "--cwd", cwd, "--label", label, "--no-focus"];
+    let mut owned_args = base_args
+      .iter()
+      .map(|arg| (*arg).to_string())
+      .collect::<Vec<_>>();
+    for (key, value) in env {
+      owned_args.push("--env".to_string());
+      owned_args.push(format!("{key}={value}"));
+    }
+    let args = owned_args.iter().map(String::as_str).collect::<Vec<_>>();
+    let response: HerdrResponse<TabCreateResult> = self.herdr_typed(&args)?;
+    Ok((response.result.tab.tab_id, response.result.root_pane.pane_id))
   }
 
   /// Split-direction vocabulary: Herdr uses `right` (side-by-side) / `down` (stacked).
@@ -142,12 +218,12 @@ impl Backend for HerdrBackend {
       pane_working_directories: true,
       pane_environment_variables: true,
       direct_process_execution: false,
-      output_capture: true,
-      wait_for_output: true,
+      output_capture: false,
+      wait_for_output: false,
       attach: true,
       reconciliation: false,
-      worktrees: true,
-      notifications: true,
+      worktrees: false,
+      notifications: false,
     }
   }
 
@@ -162,10 +238,24 @@ impl Backend for HerdrBackend {
       }
       ExistingWorkspacePolicy::Reuse | ExistingWorkspacePolicy::Fail => {}
     }
+    let _workspace_lock = workspace_lock(&plan.name)?;
     self.ensure_server()?;
 
+    match self.lookup_workspace(&plan.name)? {
+      WorkspaceLookup::Found(id) => {
+        return match policy {
+          ExistingWorkspacePolicy::Reuse => Ok(ApplyOutcome::Reused(WorkspaceHandle { id })),
+          ExistingWorkspacePolicy::Fail => Err(BackendError::AlreadyExists(plan.name.clone())),
+          ExistingWorkspacePolicy::Replace | ExistingWorkspacePolicy::Reconcile => {
+            unreachable!("unsupported policies returned above")
+          }
+        };
+      }
+      WorkspaceLookup::NotFound => {}
+    }
+
     let starting_dir = plan.starting_dir.clone().unwrap_or_else(|| ".".to_string());
-    let created = match self.herdr(&[
+    let created: HerdrResponse<WorkspaceCreateResult> = match self.herdr_typed(&[
       "workspace",
       "create",
       "--cwd",
@@ -193,37 +283,39 @@ impl Backend for HerdrBackend {
         }
       },
     };
-    let workspace_id = json_str(&created, &["result", "workspace", "workspace_id"])?;
-    let root_tab = json_str(&created, &["result", "tab", "tab_id"])?;
-    let root_pane = json_str(&created, &["result", "root_pane", "pane_id"])?;
+    let workspace_id = created.result.workspace.workspace_id;
+    let root_tab = created.result.tab.tab_id;
+    let root_pane = created.result.root_pane.pane_id;
 
     let configuration = (|| -> Result<(), BackendError> {
       let mut active_tab: Option<String> = None;
 
       for (i, window) in plan.windows.iter().enumerate() {
+        let wdir = window
+          .starting_dir
+          .clone()
+          .unwrap_or_else(|| starting_dir.clone());
+        let root_pane_spec = window.panes.first();
+        let root_dir = root_pane_spec
+          .and_then(|pane| pane.starting_dir.clone())
+          .unwrap_or_else(|| wdir.clone());
+        let root_env = root_pane_spec
+          .map(|pane| pane.env.clone())
+          .unwrap_or_default();
+        let mut root_tab_to_close: Option<String> = None;
         let (tab_id, mut cur_pane) = if i == 0 {
-          // Reuse the auto-created root tab for the first window.
-          self.herdr(&["tab", "rename", &root_tab, &window.name])?;
-          (root_tab.clone(), root_pane.clone())
+          if root_dir != starting_dir || !root_env.is_empty() {
+            let (tab_id, pane_id) =
+              self.create_tab(&workspace_id, &root_dir, &window.name, &root_env)?;
+            root_tab_to_close = Some(root_tab.clone());
+            (tab_id, pane_id)
+          } else {
+            // Reuse the auto-created root tab for the first window.
+            self.herdr(&["tab", "rename", &root_tab, &window.name])?;
+            (root_tab.clone(), root_pane.clone())
+          }
         } else {
-          let wdir = window
-            .starting_dir
-            .clone()
-            .unwrap_or_else(|| starting_dir.clone());
-          let t = self.herdr(&[
-            "tab",
-            "create",
-            "--workspace",
-            &workspace_id,
-            "--cwd",
-            &wdir,
-            "--label",
-            &window.name,
-            "--no-focus",
-          ])?;
-          let tid = json_str(&t, &["result", "tab", "tab_id"])?;
-          let pid = json_str(&t, &["result", "root_pane", "pane_id"])?;
-          (tid, pid)
+          self.create_tab(&workspace_id, &root_dir, &window.name, &root_env)?
         };
 
         for (j, pane) in window.panes.iter().enumerate() {
@@ -236,6 +328,10 @@ impl Backend for HerdrBackend {
             };
             self.herdr(&["pane", "run", &cur_pane, &command])?;
           }
+        }
+
+        if let Some(root_tab) = root_tab_to_close {
+          self.herdr(&["tab", "close", &root_tab])?;
         }
 
         if window.active {
@@ -273,6 +369,33 @@ impl Backend for HerdrBackend {
   }
 }
 
+/// Acquire an interprocess lock for a Herdr workspace identity.
+fn workspace_lock(name: &str) -> Result<std::fs::File, BackendError> {
+  let session = std::env::var("HERDR_SESSION").unwrap_or_else(|_| "default".to_string());
+  let mut hasher = Sha256::new();
+  hasher.update(session.as_bytes());
+  hasher.update([0]);
+  hasher.update(name.as_bytes());
+  let digest = format!("{:x}", hasher.finalize());
+  let directory = std::env::var_os("XDG_RUNTIME_DIR")
+    .map(std::path::PathBuf::from)
+    .unwrap_or_else(std::env::temp_dir);
+  let path = directory.join(format!("muxrs-herdr-{digest}.lock"));
+  let file = std::fs::OpenOptions::new()
+    .create(true)
+    .truncate(false)
+    .read(true)
+    .write(true)
+    .open(&path)
+    .map_err(|error| {
+      BackendError::CommandFailed(format!("failed to open workspace lock {:?}: {error}", path))
+    })?;
+  file.lock_exclusive().map_err(|error| {
+    BackendError::CommandFailed(format!("failed to lock workspace identity '{}': {error}", name))
+  })?;
+  Ok(file)
+}
+
 /// Build a `pane split` call for `pane` and return the new pane id.
 fn split_pane(backend: &HerdrBackend, pane: &str, spec: &PanePlan) -> Result<String, BackendError> {
   let mut args: Vec<String> = vec![
@@ -293,20 +416,66 @@ fn split_pane(backend: &HerdrBackend, pane: &str, spec: &PanePlan) -> Result<Str
     args.push(format!("{k}={v}"));
   }
   let a: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-  let sp = backend.herdr(&a)?;
-  json_str(&sp, &["result", "pane", "pane_id"])
+  let response: HerdrResponse<PaneSplitResult> = backend.herdr_typed(&a)?;
+  Ok(response.result.pane.pane_id)
 }
 
-/// Extract a string field from a nested JSON response by path.
-fn json_str(v: &Value, path: &[&str]) -> Result<String, BackendError> {
-  let mut cur = v;
-  for p in path {
-    cur = cur
-      .get(p)
-      .ok_or_else(|| BackendError::ParseError(format!("missing '{p}' in herdr response")))?;
+#[derive(Debug, Deserialize)]
+struct PaneSplitResult {
+  pane: PaneSummary,
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn parses_workspace_create_response() {
+    let response: HerdrResponse<WorkspaceCreateResult> =
+      serde_json::from_value(serde_json::json!({
+        "id": "cli:workspace:create",
+        "result": {
+          "type": "workspace_created",
+          "workspace": {
+            "workspace_id": "w1",
+            "label": "api"
+          },
+          "tab": {
+            "tab_id": "w1:t1"
+          },
+          "root_pane": {
+            "pane_id": "w1:p1"
+          }
+        }
+      }))
+      .unwrap();
+
+    assert_eq!(response.result.workspace.workspace_id, "w1");
+    assert_eq!(response.result.tab.tab_id, "w1:t1");
+    assert_eq!(response.result.root_pane.pane_id, "w1:p1");
   }
-  cur
-    .as_str()
-    .map(|s| s.to_string())
-    .ok_or_else(|| BackendError::ParseError("expected string in herdr response".into()))
+
+  #[test]
+  fn parses_workspace_list_response() {
+    let response: HerdrResponse<WorkspaceListResult> = serde_json::from_value(serde_json::json!({
+      "id": "cli:workspace:list",
+      "result": {
+        "type": "workspace_list",
+        "workspaces": [{
+          "workspace_id": "w1",
+          "label": "api"
+        }]
+      }
+    }))
+    .unwrap();
+
+    assert_eq!(response.result.workspaces.len(), 1);
+    assert_eq!(response.result.workspaces[0].label, "api");
+  }
+
+  #[test]
+  fn empty_response_cannot_be_typed_as_a_required_result() {
+    let result = serde_json::from_value::<HerdrResponse<PaneSplitResult>>(Value::Null);
+    assert!(result.is_err());
+  }
 }

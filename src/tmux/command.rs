@@ -149,6 +149,7 @@ pub fn select_window(session_id: &str, window_id: &str) -> Result<(), TmuxComman
 /// * `window_id` - The window identifier to split
 /// * `session_sdir` - Session's starting directory (fallback)
 /// * `window_sdir` - Window's starting directory
+/// * `pane_sdir` - Pane's starting directory, overriding the window directory
 /// * `vertical` - If true, split vertically; otherwise horizontal
 // tmux split-window -t {session}:{window}
 #[allow(dead_code)]
@@ -157,12 +158,13 @@ pub fn split_window(
   window_id: &str,
   session_sdir: Option<String>,
   window_sdir: Option<String>,
+  pane_sdir: Option<String>,
   vertical: bool,
 ) -> Result<(), TmuxCommandError> {
-  let sdir = match window_sdir {
-    Some(s) => s,
-    None => session_sdir.unwrap_or(".".to_string()),
-  };
+  let sdir = pane_sdir
+    .or(window_sdir)
+    .or(session_sdir)
+    .unwrap_or(".".to_string());
   match Command::new("tmux")
     .arg("split-window")
     .arg("-t")
@@ -261,6 +263,27 @@ pub fn respawn_window(
 /* **********************************************
 *                Pane Commands
 ********************************************** */
+
+/// Respawns the active pane in a tmux window with a new working directory.
+///
+/// # Arguments
+/// * `session_id` - The tmux session identifier
+/// * `window_id` - The tmux window identifier
+/// * `path` - The pane's starting directory
+pub fn respawn_pane(session_id: &str, window_id: &str, path: &str) -> Result<(), TmuxCommandError> {
+  match Command::new("tmux")
+    .arg("respawn-pane")
+    .arg("-k")
+    .arg("-t")
+    .arg(format!("{}:{}", session_id, window_id))
+    .arg("-c")
+    .arg(path)
+    .output()
+  {
+    Ok(output) => check_output("tmux respawn-pane", output),
+    Err(e) => Err(TmuxCommandError::UnknownError(e.to_string())),
+  }
+}
 
 /// Sends keystrokes/commands to a pane in a tmux window.
 ///

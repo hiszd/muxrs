@@ -223,6 +223,8 @@ mod tests {
         panes: Some(vec![PaneSchema {
           command: Some("nvim".to_string()),
           is_vertical_split: None,
+          starting_dir: None,
+          env: None,
         }]),
       }],
     );

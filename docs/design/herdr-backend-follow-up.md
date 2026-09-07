@@ -47,11 +47,11 @@ These are not follow-up objectives:
 ## Objective 1: Validate the backend against a real Herdr installation
 
 The official Herdr documentation currently publishes version 0.8.2 and
-confirms the CLI and socket surfaces used by the adapter. The adapter still
-needs live validation against the installed binary because documentation does
-not prove that the local executable, server lifecycle, or response details
-match the assumptions in this repository. This remains the highest-priority
-follow-up.
+confirms the CLI and socket surfaces used by the adapter. The repository
+validator has now exercised the adapter against a live Herdr 0.8.2 installation,
+including lifecycle, layout, policy, pane configuration, cleanup, and race
+behavior. The remaining sections record the validated contract and the
+intentionally deferred advanced policies.
 
 Relevant upstream references:
 
@@ -69,6 +69,31 @@ Relevant upstream references:
 - Prefer a dedicated named Herdr session for isolation; Herdr documents named
   sessions as separate runtime namespaces with their own panes, sockets, and
   persisted state.
+
+### Run the repository validation tool
+
+The repository provides a live validator at `src/bin/herdr_validate.rs`. Build
+both binaries before running it:
+
+```bash
+cargo build --bins
+cargo run --bin herdr_validate
+```
+
+The validator creates a unique named Herdr session and temporary project,
+checks the installed CLI and API schema, runs muxrs with a multi-tab/multi-pane
+configuration, checks pane output and split direction, exercises `reuse` and
+`fail`, runs a concurrent-creation check, and stops/deletes only the dedicated
+test session afterward. Use `--keep` when inspecting a failed validation run, and
+use `--session <name>` only with a name that does not already exist:
+
+```bash
+cargo run --bin herdr_validate -- --keep
+cargo run --bin herdr_validate -- --session muxrs-herdr-validation
+```
+
+A nonzero exit status means that at least one documented Herdr/muxrs contract
+failed. The validator must not be run with a session name belonging to a user.
 
 ### Validate the installed API first
 
@@ -166,78 +191,70 @@ The test must distinguish:
 
 ## Objective 2: Harden the Herdr CLI adapter against the installed API
 
-After live validation, correct any CLI or JSON mismatches. Prefer typed response
-structures over repeated unchecked `serde_json::Value` paths once the protocol
-shape is confirmed.
+After live validation, correct any CLI or JSON mismatches. The adapter now uses
+typed response structures for the workspace create/list, tab create, and pane
+split responses, while commands such as `pane run` may legitimately return an
+empty body.
 
 ### Response handling
 
-Confirm and harden parsing for:
+The live-tested adapter parses and validates:
 
 - workspace creation responses;
 - tab creation responses;
 - pane split responses;
-- list responses;
-- focus/rename/run/close responses;
-- structured error responses.
+- workspace list responses;
+- empty-body command responses;
+- malformed response fixtures in unit tests.
 
-A missing field, unexpected result shape, or protocol version mismatch must be a
+A missing field, unexpected result shape, or protocol version mismatch is a
 parse/protocol error. It must never be interpreted as “workspace not found.”
-
-### Workspace lookup
-
-The current lookup uses the configured label. Confirm whether Herdr labels are
-unique. If multiple workspaces have the same label, return an explicit
-`AmbiguousWorkspace` error rather than selecting one arbitrarily.
-
-Do not change muxrs naming automatically. If Herdr provides a stronger
-workspace metadata mechanism, it may be used to diagnose ambiguity, but it must
-not silently change the configured identity.
+Structured error handling should continue to preserve Herdr's command failure
+and stderr details.
 
 ### Server lifecycle
 
-Verify the current `ensure_server` behavior:
+Live validation confirms that `herdr server` starts a named headless session and
+that `herdr workspace list` is a reliable readiness probe. The adapter retains a
+bounded readiness wait and does not stop an existing server during normal
+operation.
 
-- whether `herdr server` is the correct headless startup command;
-- whether dropping the spawned child handle is safe;
-- how long startup normally takes;
-- which status/list command is the reliable readiness probe;
-- how server startup errors are reported.
+### Workspace lookup
 
-Replace the fixed retry timing with a bounded readiness strategy if necessary.
-Do not stop an existing Herdr server as part of normal muxrs operation.
+The current lookup uses the configured label. Live validation against Herdr
+0.8.2 shows that Herdr permits multiple workspaces with the same label. The
+adapter now returns an explicit `AmbiguousWorkspace` error when multiple
+matches exist rather than selecting one arbitrarily. It also preflights the
+label before creation and uses a per-session/per-label interprocess lock to
+serialize local muxrs invocations through lookup and creation. The validator's
+sequential reuse/fail and concurrent-create checks now pass.
+
+This protects local muxrs invocations and does not resolve pre-existing
+same-label workspaces created outside the lock. Do not change muxrs naming
+automatically. If Herdr provides a stronger persistent workspace identity
+mechanism, it may be used to diagnose ambiguity, but it must not silently change
+the configured identity.
 
 ## Objective 3: Handle the first-tab working-directory edge case
 
 `workspace create` creates an initial tab and root pane using the workspace
-working directory. The current adapter reuses that tab for muxrs `windows[0]`.
-
-Implement and test the case where:
+working directory. The adapter now handles:
 
 ```text
 windows[0].starting_dir != session.starting_dir
 ```
 
-The intended behavior is:
+It creates and configures a replacement first tab using the window directory,
+closes the automatically-created root tab only after the replacement exists, and
+preserves the planned focus behavior. The common inherited-directory case still
+reuses the original root tab.
 
-1. create the workspace using the session directory;
-2. create a replacement first tab using the first window directory;
-3. configure that tab and its root pane;
-4. close the automatically-created root tab only after the replacement exists;
-5. preserve focus according to the plan;
-6. clean up correctly if any step fails.
-
-Do not regress the common case where the first window inherits the session
-working directory.
+The live validator covers this replacement-tab path, and the cleanup validator
+covers failure cleanup after workspace creation.
 
 ## Objective 4: Decide and implement pane-level cwd/environment configuration
 
-The internal `PanePlan` already has optional pane-level working directory and
-environment fields, and the Herdr adapter can pass them to `pane split`. The
-public JSON schema does not expose them yet.
-
-Before adding schema fields, settle their exact representation. A likely shape
-is:
+Pane-level configuration is now exposed in the public schema:
 
 ```json
 {
@@ -249,36 +266,34 @@ is:
 }
 ```
 
-Then:
+The implementation now:
 
-1. add documented fields to `PaneSchema`;
-2. preserve them during extrapolation;
-3. convert them into `PanePlan`;
-4. pass cwd/env to Herdr pane creation;
-5. map pane cwd to tmux split creation;
-6. reject or explicitly document pane environment variables for tmux;
-7. add serialization, plan, and backend tests.
+1. documents `starting_dir` and `env` on `PaneSchema`;
+2. extrapolates pane directories, commands, and environment values;
+3. converts them into `PanePlan`;
+4. passes cwd/env to Herdr root-tab creation and pane splits;
+5. passes pane cwd to tmux split/root-pane creation;
+6. rejects pane environment variables for tmux as unsupported;
+7. validates Herdr pane cwd/env behavior in the live validator.
 
-Do not silently discard configured pane fields on a backend that cannot support
-them.
+Configured pane fields are not silently discarded on a backend that cannot
+support them.
 
 ## Objective 5: Confirm partial-creation cleanup semantics
 
-The adapters attempt to clean up a workspace when configuration fails after
-workspace creation. The Herdr documentation states that `workspace close`
-closes Herdr state, while `herdr server stop` stops the server and its pane
-processes. Validate the precise process behavior of workspace cleanup before
-relying on it:
+The live validator now deliberately fails configuration after workspace creation
+using an invalid pane environment specification. It verifies that:
 
-- Does `workspace close` stop/close all associated panes and processes, or only
-  remove Herdr state?
-- Is there a separate command needed to stop pane processes after closing a
-  workspace?
-- Does closing the workspace affect linked worktrees or other workspaces?
+- the failed workspace is absent afterward;
+- the process launched in the partial workspace has stopped;
+- the original muxrs failure is preserved;
+- cleanup only targets the workspace created by that invocation.
 
-If `workspace close` is not sufficient, do not claim full cleanup. Either use the
-correct Herdr lifecycle operation or return an error that clearly reports that
-cleanup could not guarantee process termination.
+This confirms the current Herdr `workspace close` cleanup path for the tested
+failure mode. The Herdr documentation still distinguishes `workspace close`
+(which closes Herdr workspace state) from `herdr server stop` (which stops the
+server and its pane processes), so future cleanup changes must preserve the
+same process-lifecycle verification.
 
 Cleanup must obey these rules:
 
@@ -289,41 +304,34 @@ Cleanup must obey these rules:
 
 ## Objective 6: Keep capability reporting accurate
 
-`BackendCapabilities` currently records several Herdr capabilities that are
-not yet exposed as operations by the muxrs `Backend` trait, including output
-capture, output waiting, worktrees, and notifications.
-
-For each advertised capability, choose one of:
-
-1. add the corresponding backend-neutral operation and Herdr implementation;
-2. remove or narrow the capability until the operation exists;
-3. document it as an intentionally reserved capability rather than a currently
-   usable muxrs feature.
-
-Do not advertise a capability merely because Herdr supports it externally if
-muxrs cannot request it through its backend interface.
+The Herdr adapter now reports only capabilities exposed through the current
+muxrs `Backend` trait: pane working directories, pane environment variables,
+and attachment. Output capture, output waiting, worktrees, notifications, and
+reconciliation remain unavailable through muxrs even though Herdr supports
+corresponding external operations. They are reserved for future backend
+extensions rather than advertised as usable muxrs capabilities.
 
 ## Objective 7: Add repeatable Herdr integration tests
 
-Unit tests should remain independent of a live Herdr installation. Add a test
-layer that can run when Herdr is available, for example behind an environment
-variable or ignored test flag.
+`src/bin/herdr_validate.rs` provides the repeatable live integration layer,
+while the Rust unit tests remain independent of a Herdr installation. The live
+validator covers:
 
-The integration suite should cover:
-
-- server startup/readiness;
+- server startup/readiness and API schema;
 - workspace creation;
 - tab/pane topology;
 - command execution;
 - reuse/fail policy;
 - concurrent creation;
-- active focus;
-- no-attach behavior;
+- active-tab selection;
+- detached/no-attach behavior;
 - first-tab working-directory override;
+- pane cwd/environment configuration;
 - cleanup after a deliberate configuration failure.
 
-The suite must use unique test names and clean up only workspaces it created.
-It must not stop a shared Herdr server or remove unrelated workspaces.
+The validator uses unique named sessions and cleans up only the session and
+temporary project it created. It must not stop a shared Herdr server or remove
+unrelated workspaces.
 
 ## Objective 8: Defer replacement and reconciliation safely
 

@@ -136,6 +136,7 @@ impl Session {
     &self,
     window_id: &str,
     window_sdir: Option<String>,
+    pane_sdir: Option<String>,
     vertical: bool,
   ) -> Result<(), TmuxError> {
     match command::split_window(
@@ -143,6 +144,7 @@ impl Session {
       window_id,
       self.config.starting_dir.clone(),
       window_sdir,
+      pane_sdir,
       vertical,
     ) {
       Ok(_) => Ok(()),
@@ -290,10 +292,20 @@ impl Backend for TmuxBackend {
 
         if !window.panes.is_empty() {
           for (j, pane) in window.panes.iter().enumerate() {
-            if j != 0 {
+            if j == 0 {
+              if let Some(pane_dir) = &pane.starting_dir {
+                command::respawn_pane(&plan.name, &window.name, pane_dir)
+                  .map_err(|e| BackendError::CommandFailed(e.to_string()))?;
+              }
+            } else {
               let vertical = matches!(pane.split, Some(SplitDirection::Vertical));
               session
-                .split_window(&window.name, window.starting_dir.clone(), vertical)
+                .split_window(
+                  &window.name,
+                  window.starting_dir.clone(),
+                  pane.starting_dir.clone(),
+                  vertical,
+                )
                 .map_err(|e| BackendError::CommandFailed(e.to_string()))?;
             }
             if let Some(cmd) = &pane.command {

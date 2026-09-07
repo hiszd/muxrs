@@ -137,6 +137,10 @@ muxrs looks for `muxrs.json` in the following order:
 
 - `command` (optional): Command to execute in the pane
 - `is_vertical_split` (optional): If true, split vertically; otherwise horizontal
+- `starting_dir` (optional): Working directory for this pane
+- `env` (optional): Environment variables for the pane's launched process. Herdr
+  supports this directly; tmux rejects pane environment configuration as
+  unsupported.
 
 ---
 

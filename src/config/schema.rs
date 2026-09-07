@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// Represents the complete muxrs configuration loaded from muxrs.json.
 ///
@@ -47,6 +48,8 @@ impl Default for ConfigSchema {
           panes: Some(vec![PaneSchema {
             command: Some("nvim".to_string()),
             is_vertical_split: None,
+            starting_dir: None,
+            env: None,
           }]),
         },
         WindowSchema {
@@ -89,7 +92,6 @@ pub struct WindowSchema {
   pub panes: Option<Vec<PaneSchema>>,
 }
 
-// TODO: Add support for starting_dir on each pane
 /// Defines a pane within a window.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct PaneSchema {
@@ -97,4 +99,9 @@ pub struct PaneSchema {
   pub command: Option<String>,
   /// If true, split vertically; if false or None, split horizontally.
   pub is_vertical_split: Option<bool>, // dictates split direction [9]
+  /// Optional working directory for this pane.
+  pub starting_dir: Option<String>,
+  /// Environment variables for processes launched in this pane.
+  #[serde(default)]
+  pub env: Option<BTreeMap<String, String>>,
 }

@@ -211,10 +211,16 @@ backend.
 | Yes | No | Reuse, attach |
 | Yes | Yes | Reuse, leave unchanged |
 
-Existence checks are only an optimization. The backend's create operation is
-authoritative so concurrent muxrs invocations cannot both create a workspace.
-A failed lookup must be distinguishable from a backend/server error and must not
-be treated as `NotFound`.
+Existence checks are only an optimization when the backend enforces workspace
+identity on create. Live validation against Herdr 0.8.2 shows that Herdr allows
+multiple workspaces with the same label, so a successful create is not by itself
+a guarantee that concurrent muxrs invocations cannot create duplicates. The
+Herdr adapter therefore preflights the configured label, returns
+`AmbiguousWorkspace` for multiple matches, and uses a per-session/per-label
+interprocess lock to serialize local muxrs lookup and creation. A failed lookup
+must be distinguishable from a backend/server error and must not be treated as
+`NotFound`. Pre-existing duplicate labels remain ambiguous and are not resolved
+automatically.
 
 Names are never rewritten automatically. Users who need to disambiguate the
 same visible project name across directories can opt into a stable hash suffix:
@@ -322,12 +328,12 @@ pub struct BackendCapabilities {
     pub pane_working_directories: bool, // Herdr: true
     pub pane_environment_variables: bool, // Herdr: true; tmux: false
     pub direct_process_execution: bool, // both currently shell-text
-    pub output_capture: bool, // Herdr: true; tmux: false
-    pub wait_for_output: bool, // Herdr: true; tmux: false
+    pub output_capture: bool, // not exposed by the current Backend trait
+    pub wait_for_output: bool, // not exposed by the current Backend trait
     pub attach: bool, // both: true
-    pub reconciliation: bool, // Herdr: true; tmux: partial
-    pub worktrees: bool, // Herdr: true; tmux: false
-    pub notifications: bool, // Herdr: true; tmux: false
+    pub reconciliation: bool, // unsupported by both current adapters
+    pub worktrees: bool, // not exposed by the current Backend trait
+    pub notifications: bool, // not exposed by the current Backend trait
 }
 ```
 

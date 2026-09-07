@@ -22,8 +22,9 @@
 
 use regex::Regex;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 
-use super::schema::{ConfigSchema, SessionSchema, WindowSchema};
+use super::schema::{ConfigSchema, PaneSchema, SessionSchema, WindowSchema};
 
 #[allow(dead_code)]
 #[derive(Clone, Debug)]
@@ -104,7 +105,42 @@ pub fn extrapolate(
             },
             set_active: w.set_active,
             index: w.index,
-            panes: w.panes.clone(),
+            panes: w
+              .panes
+              .as_ref()
+              .map(|panes| {
+                panes
+                  .iter()
+                  .map(|pane| {
+                    Ok(PaneSchema {
+                      command: pane
+                        .command
+                        .clone()
+                        .map(|s| process(s, args.clone()))
+                        .transpose()?,
+                      is_vertical_split: pane.is_vertical_split,
+                      starting_dir: pane
+                        .starting_dir
+                        .clone()
+                        .map(|s| process(s, args.clone()))
+                        .transpose()?,
+                      env: pane
+                        .env
+                        .as_ref()
+                        .map(|env| {
+                          env
+                            .iter()
+                            .map(|(key, value)| {
+                              Ok((key.clone(), process(value.clone(), args.clone())?))
+                            })
+                            .collect::<Result<BTreeMap<_, _>, ExtrapolationError>>()
+                        })
+                        .transpose()?,
+                    })
+                  })
+                  .collect::<Result<Vec<PaneSchema>, ExtrapolationError>>()
+              })
+              .transpose()?,
           })
         })
         .collect::<Result<Vec<WindowSchema>, ExtrapolationError>>()?

@@ -94,8 +94,8 @@ impl WorkspacePlan {
                 SplitDirection::Horizontal
               })
             },
-            starting_dir: None,
-            env: Vec::new(),
+            starting_dir: p.starting_dir.clone(),
+            env: p.env.clone().unwrap_or_default().into_iter().collect(),
           })
           .collect(),
       })
@@ -416,6 +416,7 @@ impl Backend for FakeBackend {
 mod tests {
   use super::*;
   use crate::config::schema::{ConfigSchema, PaneSchema, SessionSchema, WindowSchema};
+  use std::collections::BTreeMap;
 
   fn sample_config() -> ConfigSchema {
     ConfigSchema {
@@ -433,6 +434,8 @@ mod tests {
           panes: Some(vec![PaneSchema {
             command: Some("nvim".into()),
             is_vertical_split: None,
+            starting_dir: None,
+            env: None,
           }]),
         },
         WindowSchema {
@@ -454,6 +457,35 @@ mod tests {
     assert!(plan.windows[0].active);
     assert_eq!(plan.windows[0].panes[0].command, Some(CommandSpec::Shell("nvim".into())));
     assert_eq!(plan.windows[1].starting_dir.as_deref(), Some("/tmp/proj/b"));
+  }
+
+  #[test]
+  fn plan_preserves_pane_working_directory_and_environment() {
+    let mut env = BTreeMap::new();
+    env.insert("RUST_LOG".to_string(), "debug".to_string());
+    let config = ConfigSchema {
+      session: SessionSchema {
+        name: "proj".into(),
+        starting_dir: Some("/tmp/proj".into()),
+      },
+      backend: Some("herdr".into()),
+      windows: vec![WindowSchema {
+        name: "tests".into(),
+        starting_dir: None,
+        set_active: None,
+        index: None,
+        panes: Some(vec![PaneSchema {
+          command: Some("cargo test".into()),
+          is_vertical_split: None,
+          starting_dir: Some("/tmp/proj/tests".into()),
+          env: Some(env),
+        }]),
+      }],
+    };
+
+    let plan = WorkspacePlan::from_config(&config);
+    assert_eq!(plan.windows[0].panes[0].starting_dir.as_deref(), Some("/tmp/proj/tests"));
+    assert_eq!(plan.windows[0].panes[0].env, vec![("RUST_LOG".into(), "debug".into())]);
   }
 
   #[test]
