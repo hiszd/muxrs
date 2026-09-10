@@ -26,14 +26,16 @@ These are not follow-up objectives:
 
 - The configured `session.name` remains the workspace identity and visible name.
 - muxrs does not automatically rename or suffix workspaces.
-- The default policy is `--if-exists reuse`.
+- The default policy is `--if-exists prompt`; an empty or negative response
+  reuses the existing workspace.
 - Attachment is independent from existence policy; `--no-attach` only prevents
   client attachment.
 - `--if-exists fail` is supported and must fail with a nonzero exit status.
-- `replace` and `reconcile` are explicit policy values but are currently
-  unsupported.
-- Concurrent creation must rely on the backend's authoritative create result,
-  not only a preflight lookup.
+- `replace` is supported for Herdr and closes/recreates the matching workspace;
+  `reconcile` remains unsupported.
+- Concurrent creation must use backend identity enforcement or an equivalent
+  serialization mechanism. Herdr labels are not unique, so muxrs uses a
+  per-session/per-label interprocess lock in addition to preflight lookup.
 - `%project_hash%` and `%project_hash_short%` are opt-in naming variables.
 - A Herdr extension/plugin is not required for the core integration. Herdr's
   CLI and socket API are the intended integration surfaces.
@@ -333,17 +335,13 @@ The validator uses unique named sessions and cleans up only the session and
 temporary project it created. It must not stop a shared Herdr server or remove
 unrelated workspaces.
 
-## Objective 8: Defer replacement and reconciliation safely
+## Objective 8: Defer reconciliation safely
 
-Do not implement `replace` or `reconcile` merely to make the CLI options appear
-to work.
-
-Before enabling `replace`, document and test:
-
-- exact process termination semantics;
-- graceful versus forced shutdown;
-- failure behavior after destruction but before recreation;
-- protection against destroying a workspace with the wrong identity.
+Herdr `replace` is now implemented and validated through the live validator. It
+uses the workspace identity lock, refuses ambiguous labels, closes the existing
+workspace, creates the replacement, and relies on the existing partial-creation
+cleanup path if configuration fails. Replacement is intentionally explicit and
+can terminate running pane processes.
 
 Before enabling `reconcile`, document and test:
 
@@ -355,8 +353,28 @@ Before enabling `reconcile`, document and test:
 - how active/focus state is handled;
 - how partial reconciliation is rolled back or reported.
 
-Until those semantics are defined for both backends, keep both policies
-unsupported and return a clear error.
+Until those semantics are defined, keep `reconcile` unsupported and return a
+clear error. Tmux replacement also remains unsupported until its lifecycle
+semantics are defined independently.
+
+## Future optional feature: Named Herdr session selection
+
+muxrs currently maps its configured session name to a Herdr workspace in the
+default Herdr session. Herdr named sessions are separate server namespaces with
+their own sockets, panes, and persisted state. The backend already inherits an
+explicit `HERDR_SESSION` environment variable, but muxrs does not yet expose a
+configuration field for selecting a named Herdr session.
+
+A future implementation should define:
+
+- the config representation and backend-specific namespace;
+- selector precedence between CLI, environment, and config;
+- attach behavior for the selected named session;
+- isolation and cleanup semantics;
+- behavior when the named session already exists or is stopped.
+
+Do not silently reinterpret muxrs's workspace identity as a Herdr named-session
+identity.
 
 ## Completion criteria
 

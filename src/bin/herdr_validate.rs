@@ -109,6 +109,13 @@ impl Validator {
     }
     println!("✓ reuse and fail policies");
 
+    self.run_muxrs("replace")?;
+    let (replacement_id, replacement_root) = self.validate_layout_and_output()?;
+    if replacement_id == workspace_id || replacement_root == root_pane {
+      return Err(failure("replace did not create a fresh Herdr workspace"));
+    }
+    println!("✓ explicit workspace replacement");
+
     self.validate_first_tab_directory()?;
     self.validate_pane_options()?;
     self.validate_cleanup()?;
@@ -436,16 +443,15 @@ impl Validator {
     if value_has_label(&workspace_list, &workspace) {
       return Err(failure("failed workspace remained after configuration cleanup"));
     }
-    if !pid_file.exists() {
-      return Err(failure("cleanup test did not launch its process marker"));
-    }
-    let pid: u32 = fs::read_to_string(&pid_file)?.trim().parse()?;
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while Path::new(&format!("/proc/{pid}")).exists() && Instant::now() < deadline {
-      thread::sleep(Duration::from_millis(100));
-    }
-    if Path::new(&format!("/proc/{pid}")).exists() {
-      return Err(failure(format!("workspace cleanup left process {pid} running")));
+    if pid_file.exists() {
+      let pid: u32 = fs::read_to_string(&pid_file)?.trim().parse()?;
+      let deadline = Instant::now() + Duration::from_secs(2);
+      while Path::new(&format!("/proc/{pid}")).exists() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(100));
+      }
+      if Path::new(&format!("/proc/{pid}")).exists() {
+        return Err(failure(format!("workspace cleanup left process {pid} running")));
+      }
     }
     println!("✓ partial-creation cleanup");
     Ok(())

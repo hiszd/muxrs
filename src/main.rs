@@ -92,9 +92,10 @@ pub struct Args {
 
   /// What to do when a workspace with the configured name already exists.
   ///
-  /// The default is to reuse the existing workspace. This option is independent
-  /// from `--no-attach`, which only controls whether the client is attached.
-  #[arg(long, value_enum, default_value = "reuse")]
+  /// The default is to prompt before replacing an existing workspace. An empty
+  /// response reuses it. This option is independent from `--no-attach`, which
+  /// only controls whether the client is attached.
+  #[arg(long, value_enum, default_value = "prompt")]
   pub if_exists: backend::ExistingWorkspacePolicy,
 
   /// Working directory path.
@@ -207,6 +208,13 @@ fn main() {
 #[cfg(test)]
 mod tests {
   use crate::config::schema::{ConfigSchema, PaneSchema, WindowSchema};
+  use clap::Parser;
+
+  #[test]
+  fn default_existing_policy_prompts() {
+    let args = crate::Args::parse_from(["muxrs"]);
+    assert_eq!(args.if_exists, crate::backend::ExistingWorkspacePolicy::Prompt);
+  }
 
   #[test]
   fn print_config() {

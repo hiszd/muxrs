@@ -187,20 +187,23 @@ warning that the workspace was created but not displayed.
 
 ### Existing-workspace behavior
 
-Workspace identity remains the configured name. The default policy is `reuse`,
+Workspace identity remains the configured name. The default policy is `prompt`,
 and attachment is a separate visibility decision controlled by `--no-attach`.
 
 ```text
-muxrs --if-exists reuse       # default
+muxrs --if-exists prompt       # default
+muxrs --if-exists reuse
 muxrs --if-exists fail
 muxrs --if-exists replace
 muxrs --if-exists reconcile
 ```
 
-The initial implementation supports `reuse` and `fail`. `replace` and
-`reconcile` are explicit policy values but currently return an unsupported
-feature error until their process-lifecycle semantics are safe for every
-backend.
+The current implementation supports `prompt`, `reuse`, and `fail` for all
+backends. `prompt` asks whether to replace an existing workspace and defaults
+to reuse on an empty or negative answer. Herdr also supports explicit
+`replace`, which closes and recreates the matching workspace under the backend
+identity lock. Tmux replacement and `reconcile` remain unsupported until their
+process-lifecycle semantics are defined.
 
 `--no-attach` does not change the existence policy:
 
@@ -310,7 +313,8 @@ extensions**, not required portable features:
   Pairs naturally with muxrs's existing git-awareness.
 - **Remote attach** — `herdr --remote <host>` attaches to a server over SSH.
 - **Query + modify live state** — `workspace get`, `tab list`, `pane list`,
-  `pane process-info`. Makes reconcile/replace policies practical.
+  `pane process-info`. These support future reconciliation and provide the
+  identity/lifecycle operations used by Herdr replacement.
 - **Richer resize/layout** — `pane resize --direction/--amount`, `pane zoom`,
   `pane swap`, `layout export/apply`, `pane.split --ratio`.
 - **Headless server** — panes run without an attached client (virtual 120x40

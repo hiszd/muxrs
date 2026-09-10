@@ -227,10 +227,13 @@ impl Backend for TmuxBackend {
     use query::*;
 
     match policy {
-      ExistingWorkspacePolicy::Replace | ExistingWorkspacePolicy::Reconcile => {
+      ExistingWorkspacePolicy::Reconcile => {
         return Err(BackendError::Unsupported(format!("{policy:?} for the tmux backend")));
       }
-      ExistingWorkspacePolicy::Reuse | ExistingWorkspacePolicy::Fail => {}
+      ExistingWorkspacePolicy::Reuse
+      | ExistingWorkspacePolicy::Fail
+      | ExistingWorkspacePolicy::Replace
+      | ExistingWorkspacePolicy::Prompt => {}
     }
 
     let starting_dir = plan.starting_dir.clone().unwrap_or_else(|| ".".to_string());
@@ -246,13 +249,21 @@ impl Backend for TmuxBackend {
         // remain errors.
         match session_exists(plan.name.clone()) {
           Ok(true) => {
-            return match policy {
+            let effective_policy = if policy == ExistingWorkspacePolicy::Prompt {
+              crate::backend::prompt_for_replacement(&plan.name)?
+            } else {
+              policy
+            };
+            return match effective_policy {
               ExistingWorkspacePolicy::Reuse => Ok(ApplyOutcome::Reused(WorkspaceHandle {
                 id: plan.name.clone(),
               })),
               ExistingWorkspacePolicy::Fail => Err(BackendError::AlreadyExists(plan.name.clone())),
-              ExistingWorkspacePolicy::Replace | ExistingWorkspacePolicy::Reconcile => {
-                unreachable!("unsupported policies returned above")
+              ExistingWorkspacePolicy::Replace => {
+                Err(BackendError::Unsupported("replace for the tmux backend".into()))
+              }
+              ExistingWorkspacePolicy::Prompt | ExistingWorkspacePolicy::Reconcile => {
+                unreachable!("prompt is resolved before applying the policy")
               }
             };
           }

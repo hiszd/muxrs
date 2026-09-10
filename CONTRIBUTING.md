@@ -17,7 +17,8 @@ Thank you for your interest in contributing to muxrs! This document provides gui
 ### Prerequisites
 
 - Rust (latest stable recommended)
-- tmux (must be installed and accessible in PATH)
+- tmux (required for the default backend)
+- Herdr (required for the live Herdr validator)
 - Git (optional, only if using git mode)
 
 ### Building from Source
@@ -70,6 +71,21 @@ cargo fmt --check
 # Format code
 cargo fmt
 ```
+
+### Live Herdr validation
+
+When Herdr is installed, build and run the isolated live validator:
+
+```bash
+cargo build --bins
+cargo run --bin herdr_validate
+```
+
+The validator creates a unique named Herdr session and temporary project. It
+checks lifecycle, layout, reuse/fail policies, pane cwd/environment behavior,
+cleanup, and concurrent creation, then removes only the session and project it
+created. Use `--keep` to inspect a failed run. Never provide a session name
+belonging to another user or an existing Herdr session.
 
 ---
 

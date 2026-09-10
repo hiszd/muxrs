@@ -1,9 +1,11 @@
 # muxrs
 
-A fast tmux session manager written in Rust, inspired by tmuxinator.
+A fast terminal workspace manager written in Rust, inspired by tmuxinator.
 
-muxrs quickly launches and configures complex, reproducible tmux development environments.
-It reads `muxrs.json` from the git root or XDG config directory and creates a new tmux session with custom windows, panes, directories, and startup commands.
+muxrs quickly launches and configures complex, reproducible development environments.
+It reads `muxrs.json` from the git root or XDG config directory and creates a
+workspace through tmux or Herdr with custom windows/tabs, panes, directories,
+and startup commands.
 
 ---
 
@@ -15,7 +17,7 @@ It reads `muxrs.json` from the git root or XDG config directory and creates a ne
 - **Variable extrapolation**: Use dynamic variables like `%current_directory%` in configs
 - **Automatic fallback**: Falls back to `~/.config/muxrs/muxrs.json` when no config found
 - **Multiple backends**: Supports tmux and Herdr with a shared workspace configuration
-- **Safe reuse**: Reuses an existing workspace by default and avoids rerunning startup commands
+- **Safe workspace prompts**: Prompts before replacing an existing workspace and avoids rerunning startup commands by default
 - **Self-configuring**: Creates default config automatically if none exists
 - **Verify mode**: Validate config without creating a session
 - **Populate mode**: Generate default config file from command line
@@ -45,7 +47,7 @@ Based on the available command-line arguments:
  | `--debug` | `-d` | Enable debug logging (shows INFO-level messages) |
  | `--no-fallback` | `-f` | Disable falling back to the default config in XDG_CONFIG_HOME |
  | `--no-attach` | `-a` | Don't attach to the workspace after it is created |
- | `--if-exists <POLICY>` | | What to do when the configured workspace exists: `reuse` (default) or `fail`; `replace` and `reconcile` are reserved for future support |
+ | `--if-exists <POLICY>` | | What to do when the configured workspace exists: `prompt` (default), `reuse`, `fail`, or Herdr-only `replace`; `reconcile` is reserved for future support |
  | `--backend <BACKEND>` | | Select the backend: `tmux` (default) or `herdr` |
  | `--verify` | `-v` | Check the config file for validity instead of creating the session |
  | `--populate` | `-p` | Populate the config file with default values |
@@ -73,11 +75,41 @@ muxrs --populate --config ./muxrs.json
 
 # Fail instead of reusing an existing workspace
 muxrs --if-exists fail
+
+# Use Herdr without launching its client
+muxrs --backend herdr --no-attach
 ```
 
-By default muxrs reuses an existing workspace with the configured name and
-attaches to it. Use `--no-attach` to leave the workspace detached; this does not
-change the reuse policy.
+By default muxrs prompts when a workspace with the configured name already
+exists. Press Enter or answer no to reuse it; answer yes to replace it when the
+selected backend supports replacement. Use `--no-attach` to leave the workspace
+detached; this does not change the existence policy.
+
+### Backends
+
+muxrs uses tmux by default. Select Herdr explicitly with `--backend herdr`, set
+`MUXRS_BACKEND=herdr`, or set `"backend": "herdr"` in the configuration. The
+precedence is:
+
+```text
+--backend > MUXRS_BACKEND > config.backend > tmux
+```
+
+Backend names are case-insensitive. Herdr must be installed and available in
+`PATH` when the Herdr backend is selected. muxrs maps a session to a Herdr
+workspace, a window to a Herdr tab, and a pane to a Herdr pane.
+
+`--no-attach` is independent of `--if-exists`: it creates or reuses the
+workspace without launching the backend client. The supported policies are `prompt` (default), `reuse`, and `fail` for all
+backends, plus Herdr-only `replace`. `prompt` asks whether to replace an
+existing workspace, with reuse as the default answer. `reconcile` remains
+reserved for future support. Herdr replacement closes the existing workspace and recreates it, so it
+can terminate running pane processes.
+
+Herdr workspace labels are not guaranteed to be unique. If multiple workspaces
+match the configured name, muxrs reports an ambiguity instead of selecting one
+arbitrarily. For projects with intentionally colliding visible names, use a
+collision-resistant name such as `%selected_directory_short%-%project_hash_short%`.
 
 ---
 
@@ -315,6 +347,36 @@ automatically.
 
 ---
 
+## Herdr-specific pane configuration
+
+Herdr supports pane-level working directories and environment variables:
+
+```json
+{
+  "backend": "herdr",
+  "session": {
+    "name": "my-project",
+    "starting_dir": "/home/user/projects/my-project"
+  },
+  "windows": [{
+    "name": "tests",
+    "panes": [{
+      "command": "cargo test",
+      "starting_dir": "/home/user/projects/my-project/tests",
+      "env": {
+        "RUST_LOG": "debug"
+      }
+    }]
+  }]
+}
+```
+
+The same schema is shared across backends. tmux supports pane working
+directories, but pane environment variables are rejected as unsupported rather
+than silently ignored.
+
+---
+
 ## Comparison with tmuxinator
 
 muxrs is similar to tmuxinator but with several advantages:
@@ -330,8 +392,12 @@ muxrs is similar to tmuxinator but with several advantages:
 ## Requirements
 
 - Rust (for building)
-- tmux (must be installed and accessible in PATH)
+- tmux (required only when using the tmux backend; default)
+- Herdr (required only when using the Herdr backend, and must be accessible in `PATH`)
 - Git (optional, only if using git mode)
+
+For Herdr installation and CLI details, see the [Herdr installation
+and CLI documentation](https://herdr.dev/docs/).
 
 ---
 

@@ -9,6 +9,7 @@
 //! the tmux backend.
 
 use crate::config::schema::ConfigSchema;
+use std::io::{self, Write};
 
 /// Direction in which a pane is split relative to its sibling.
 ///
@@ -202,6 +203,8 @@ pub enum ExistingWorkspacePolicy {
   Fail,
   /// Destroy the existing workspace and recreate it.
   Replace,
+  /// Ask whether to replace an existing workspace, defaulting to reuse.
+  Prompt,
   /// Update the existing workspace to match the plan.
   Reconcile,
 }
@@ -335,6 +338,25 @@ fn warn_invalid_backend_selectors_with_env(
   }
 }
 
+/// Ask whether an existing workspace should be replaced.
+///
+/// An empty response, EOF, or any answer other than `y`/`yes` chooses reuse.
+pub fn prompt_for_replacement(_name: &str) -> Result<ExistingWorkspacePolicy, BackendError> {
+  print!("Workspace exists. Would you like to replace it? (y/N) ");
+  io::stdout()
+    .flush()
+    .map_err(|error| BackendError::CommandFailed(format!("failed to display prompt: {error}")))?;
+  let mut answer = String::new();
+  io::stdin().read_line(&mut answer).map_err(|error| {
+    BackendError::CommandFailed(format!("failed to read prompt response: {error}"))
+  })?;
+  if matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+    Ok(ExistingWorkspacePolicy::Replace)
+  } else {
+    Ok(ExistingWorkspacePolicy::Reuse)
+  }
+}
+
 /// Construct a backend by kind.
 pub fn create_backend(kind: BackendKind) -> Box<dyn Backend> {
   match kind {
@@ -395,7 +417,9 @@ impl Backend for FakeBackend {
           id: plan.name.clone(),
         })),
         ExistingWorkspacePolicy::Fail => Err(BackendError::AlreadyExists(plan.name.clone())),
-        ExistingWorkspacePolicy::Replace | ExistingWorkspacePolicy::Reconcile => {
+        ExistingWorkspacePolicy::Replace
+        | ExistingWorkspacePolicy::Prompt
+        | ExistingWorkspacePolicy::Reconcile => {
           Err(BackendError::Unsupported(format!("{policy:?}")))
         }
       };

@@ -233,23 +233,38 @@ impl Backend for HerdrBackend {
     policy: ExistingWorkspacePolicy,
   ) -> Result<ApplyOutcome, BackendError> {
     match policy {
-      ExistingWorkspacePolicy::Replace | ExistingWorkspacePolicy::Reconcile => {
+      ExistingWorkspacePolicy::Reconcile => {
         return Err(BackendError::Unsupported(format!("{policy:?} for the Herdr backend")));
       }
-      ExistingWorkspacePolicy::Reuse | ExistingWorkspacePolicy::Fail => {}
+      ExistingWorkspacePolicy::Reuse
+      | ExistingWorkspacePolicy::Fail
+      | ExistingWorkspacePolicy::Replace
+      | ExistingWorkspacePolicy::Prompt => {}
     }
     let _workspace_lock = workspace_lock(&plan.name)?;
     self.ensure_server()?;
 
     match self.lookup_workspace(&plan.name)? {
       WorkspaceLookup::Found(id) => {
-        return match policy {
-          ExistingWorkspacePolicy::Reuse => Ok(ApplyOutcome::Reused(WorkspaceHandle { id })),
-          ExistingWorkspacePolicy::Fail => Err(BackendError::AlreadyExists(plan.name.clone())),
-          ExistingWorkspacePolicy::Replace | ExistingWorkspacePolicy::Reconcile => {
-            unreachable!("unsupported policies returned above")
-          }
+        let effective_policy = if policy == ExistingWorkspacePolicy::Prompt {
+          crate::backend::prompt_for_replacement(&plan.name)?
+        } else {
+          policy
         };
+        match effective_policy {
+          ExistingWorkspacePolicy::Reuse => {
+            return Ok(ApplyOutcome::Reused(WorkspaceHandle { id }));
+          }
+          ExistingWorkspacePolicy::Fail => {
+            return Err(BackendError::AlreadyExists(plan.name.clone()));
+          }
+          ExistingWorkspacePolicy::Replace => {
+            self.herdr(&["workspace", "close", &id])?;
+          }
+          ExistingWorkspacePolicy::Prompt | ExistingWorkspacePolicy::Reconcile => {
+            unreachable!("prompt is resolved before applying the policy")
+          }
+        }
       }
       WorkspaceLookup::NotFound => {}
     }
@@ -267,11 +282,19 @@ impl Backend for HerdrBackend {
       Ok(response) => response,
       Err(create_error) => match self.lookup_workspace(&plan.name) {
         Ok(WorkspaceLookup::Found(id)) => {
-          return match policy {
+          let effective_policy = if policy == ExistingWorkspacePolicy::Prompt {
+            crate::backend::prompt_for_replacement(&plan.name)?
+          } else {
+            policy
+          };
+          return match effective_policy {
             ExistingWorkspacePolicy::Reuse => Ok(ApplyOutcome::Reused(WorkspaceHandle { id })),
             ExistingWorkspacePolicy::Fail => Err(BackendError::AlreadyExists(plan.name.clone())),
-            ExistingWorkspacePolicy::Replace | ExistingWorkspacePolicy::Reconcile => {
-              unreachable!("unsupported policies returned above")
+            ExistingWorkspacePolicy::Replace => Err(BackendError::CommandFailed(format!(
+              "{create_error}; workspace appeared during replacement"
+            ))),
+            ExistingWorkspacePolicy::Prompt | ExistingWorkspacePolicy::Reconcile => {
+              unreachable!("prompt is resolved before applying the policy")
             }
           };
         }

@@ -175,7 +175,7 @@ Introduced a backend-agnostic `WorkspacePlan` + `Backend` trait so muxrs can tar
 - ✅ End-to-end tmux runs create sessions with windows/panes via `--no-attach`
 - ✅ Concurrent tmux invocations do not create duplicate sessions
 
-**Note:** Herdr backend has now been exercised live against Herdr 0.8.2 for the lifecycle, layout, detached-process, reuse/fail, and concurrent-creation checks. The documentation confirms that the CLI/socket API covers the core muxrs integration; a Herdr extension/plugin is unnecessary. `replace` and `reconcile` remain explicitly unsupported until their process-lifecycle semantics are defined safely.
+**Note:** Herdr backend has now been exercised live against Herdr 0.8.2 for the lifecycle, layout, detached-process, reuse/fail, replacement, and concurrent-creation checks. The documentation confirms that the CLI/socket API covers the core muxrs integration; a Herdr extension/plugin is unnecessary. Herdr `replace` is supported and validated; tmux replacement and `reconcile` remain explicitly unsupported until their process-lifecycle semantics are defined safely.
 
 ---
 
@@ -195,8 +195,8 @@ The first live run against Herdr 0.8.2 found that Herdr permits multiple
 workspaces with the same label. The adapter now preflights existing workspaces,
 rejects ambiguous labels, and uses a per-session/per-label interprocess lock to
 serialize local muxrs lookup and creation. The validator passes the lifecycle,
-reuse/fail, layout, detached-process, active-tab, first-tab directory, pane
-cwd/environment, cleanup, and concurrent-creation checks. Pre-existing duplicate
+reuse/fail, replacement, layout, detached-process, active-tab, first-tab
+directory, pane cwd/environment, cleanup, and concurrent-creation checks. Pre-existing duplicate
 labels remain an explicit ambiguity. The validator also exposed and corrected
 two documented CLI mismatches in `src/herdr.rs`: Herdr's workspace list command
 has no `--json` flag, and `pane run` can succeed with an empty response body.
@@ -229,10 +229,10 @@ CLI, and a socket API — exactly the handle model the design calls for.
 Core Herdr validation, CLI/API contract hardening, first-tab directory
 handling, pane cwd/environment schema support, cleanup semantics, and capability
 accuracy are complete and documented in `docs/design/herdr-backend-follow-up.md`.
-The remaining optional advanced work includes replacement, reconciliation,
-output waits, worktree integration, and notifications. A Herdr extension/plugin
-is most likely unnecessary because the CLI/socket API already covers the core
-backend operations.
+The remaining optional advanced work includes reconciliation, output waits,
+worktree integration, notifications, and configurable named Herdr session
+selection. A Herdr extension/plugin is most likely unnecessary because
+the CLI/socket API already covers the core backend operations.
 
 Backends should be selected via `--backend` (CLI flag > `MUXRS_BACKEND` > config > default tmux). Selector names are case-insensitive. Invalid CLI selectors fail normal execution; invalid environment selectors are ignored; invalid config selectors warn and fall back to tmux. `--verify` warns about every invalid selector but still succeeds, without checking backend installation. Do not default to auto-detection.
 
