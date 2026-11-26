@@ -385,16 +385,30 @@ impl Backend for HerdrBackend {
   }
 
   fn attach(&mut self, handle: &WorkspaceHandle) -> Result<(), BackendError> {
-    // Focus the workspace, then exec into the Herdr TUI client (does not return).
+    // Focus the workspace in the session that owns it, then exec into the Herdr
+    // TUI client for that session (does not return). The plain `herdr` launch
+    // attaches to the default session, so pass the selected session explicitly
+    // when muxrs is using a named session through HERDR_SESSION.
     let _ = self.herdr(&["workspace", "focus", &handle.id]);
-    let e = Command::new("herdr").exec();
+    let e = Command::new("herdr")
+      .arg("--session")
+      .arg(effective_session())
+      .exec();
     Err(BackendError::CommandFailed(format!("failed to attach to herdr: {e}")))
   }
 }
 
+/// Return the Herdr session selected for CLI commands.
+///
+/// Herdr's TUI client needs the session passed explicitly with `--session`,
+/// even when CLI commands select it through `HERDR_SESSION`.
+fn effective_session() -> String {
+  std::env::var("HERDR_SESSION").unwrap_or_else(|_| "default".to_string())
+}
+
 /// Acquire an interprocess lock for a Herdr workspace identity.
 fn workspace_lock(name: &str) -> Result<std::fs::File, BackendError> {
-  let session = std::env::var("HERDR_SESSION").unwrap_or_else(|_| "default".to_string());
+  let session = effective_session();
   let mut hasher = Sha256::new();
   hasher.update(session.as_bytes());
   hasher.update([0]);

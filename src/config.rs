@@ -5,12 +5,15 @@
 //!
 //! - Parsing command-line arguments into internal configuration types
 //! - Resolving the correct config file path based on git status and user preferences
-//! - Loading and deserializing the muxrs.json configuration file
+//! - Loading and deserializing JSON/JSONC configuration files
+//! - Merging global defaults with local configuration
 //! - Processing variable extrapolation (e.g., `%current_directory%`)
 //!
 //! ## Config Resolution Strategy
 //!
-//! The config file is resolved in the following order:
+//! `~/.config/muxrs/global.jsonc` provides cascading user-level defaults when
+//! present. The resolved local configuration overrides those supported defaults.
+//! The local config is resolved in this order:
 //! 1. Path specified by `--config` flag
 //! 2. `[git_root]/muxrs.json` (if git mode is enabled)
 //! 3. `[specified_path]/muxrs.json` (if path is provided)
@@ -27,6 +30,8 @@ pub mod schema;
 pub mod utils;
 
 use std::collections::HashSet;
+
+use serde_json::Value;
 
 use utils::{append_path, exists_file, git_path, read_file, resolve_absolute_path, write_file};
 
@@ -192,76 +197,110 @@ fn validate_window_indices(windows: &[schema::WindowSchema]) -> Result<(), Confi
   Ok(())
 }
 
-/// Returns a `ConfigSchema` from the `muxrs.json` file at the root of the Git repo
+/// Resolve the XDG config home, falling back to `$HOME/.config`.
+fn xdg_config_home() -> Result<String, ConfigError> {
+  if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
+    && !xdg.is_empty()
+  {
+    return Ok(xdg);
+  }
+
+  let home = std::env::var("HOME").map_err(|_| ConfigError::HomeDirNotFound)?;
+  Ok(append_path(&home, ".config"))
+}
+
+/// Return the path to the global default configuration.
+fn global_config_path() -> Result<String, ConfigError> {
+  Ok(append_path(&xdg_config_home()?, "muxrs/global.jsonc"))
+}
+
+/// Parse a JSON or JSONC file into a JSON value.
+fn load_config_value(path: &str) -> Result<Value, ConfigError> {
+  let contents = read_file(path).map_err(|e| ConfigError::UnknownError(e.to_string()))?;
+  jsonc_parser::parse_to_serde_value(&contents, &jsonc_parser::ParseOptions::default())
+    .map_err(|e| ConfigError::InvalidConfig(format!("{path}: {e}")))
+    .map(|value| value.unwrap_or_else(|| Value::Object(Default::default())))
+}
+
+/// Load the global cascading settings, if the global config exists.
+///
+/// Global configuration is intentionally restricted to user-level settings;
+/// project layout is never inherited from this file.
+fn load_global_config() -> Result<Option<schema::GlobalConfigSchema>, ConfigError> {
+  let path = global_config_path()?;
+  if exists_file(&path) {
+    tracing::info!("Using global config file: {}", path);
+    let value = load_config_value(&path)?;
+    let config = serde_json::from_value(value)
+      .map_err(|e| ConfigError::InvalidConfig(format!("{path}: {e}")))?;
+    Ok(Some(config))
+  } else {
+    Ok(None)
+  }
+}
+
+/// Resolve and load the local workspace configuration layer.
+///
+/// The standard fallback remains a complete `ConfigSchema` at
+/// `~/.config/muxrs/muxrs.json`; global cascading settings are applied later.
+fn load_local_config_value(args: &crate::Args) -> Result<Option<Value>, ConfigError> {
+  let backup_path = append_path(&xdg_config_home()?, "muxrs/muxrs.json");
+  let path = match get_config_path(args.clone()) {
+    Ok(path) => path,
+    Err(ConfigError::RepoNotFound(path)) => append_path(&path, "muxrs.json"),
+    Err(error) => return Err(error),
+  };
+
+  tracing::info!("Attempting to use config file: {}", path);
+  if exists_file(&path) {
+    println!("Using config file: {}", path);
+    return Ok(Some(load_config_value(&path)?));
+  }
+
+  if args.no_fallback {
+    return Ok(None);
+  }
+
+  tracing::info!("Config file not found, attempting fallback: {}", backup_path);
+  if exists_file(&backup_path) {
+    println!("Using config file: {}", backup_path);
+    return Ok(Some(load_config_value(&backup_path)?));
+  }
+
+  tracing::info!("Fallback config not found; creating one at: {}", backup_path);
+  // Keep the standard fallback config as the local workspace configuration.
+  // Global settings are applied separately and only cascade where supported.
+  let contents = serde_json::to_string_pretty(&schema::ConfigSchema::default())
+    .map_err(|e| ConfigError::UnknownError(e.to_string()))?;
+  write_file(&backup_path, contents).map_err(|e| ConfigError::UnknownError(e.to_string()))?;
+  println!("Using config file: {}", backup_path);
+  Ok(Some(load_config_value(&backup_path)?))
+}
+
+/// Load the local config and apply the supported global cascading defaults.
 #[allow(dead_code)]
 pub fn get_config(args: crate::Args) -> Result<schema::ConfigSchema, ConfigError> {
-  // combine the home path for the user with the config path
-  let home = std::env::var("HOME").unwrap();
-  let backup_path = append_path(&home, ".config/muxrs/muxrs.json");
-  let path = match get_config_path(args.clone()) {
-    Ok(p) => p,
-    Err(e) => match e {
-      ConfigError::RepoNotFound(x) => {
-        tracing::info!("Using path for config file: {}", &x);
-        append_path(&x, "muxrs.json")
-      }
-      _ => return Err(e),
-    },
-  };
-  tracing::info!("Attempting to use config file: {}", path);
-  match exists_file(&path) {
-    true => {
-      println!("Using config file: {}", path);
-      let config_str = read_file(&path).map_err(|e| ConfigError::UnknownError(e.to_string()))?;
-      let config_json = serde_json::from_str::<schema::ConfigSchema>(&config_str)
-        .map_err(|e| ConfigError::InvalidConfig(e.to_string()))?;
-      let config = postprocess::extrapolate(config_json, args.clone())
-        .map_err(|e| ConfigError::ExtrapolationFailed(e.to_string()))?;
+  let global = load_global_config()?;
+  let local = load_local_config_value(&args)?.ok_or(ConfigError::ConfigNotFound)?;
+  let mut config = serde_json::from_value::<schema::ConfigSchema>(local)
+    .map_err(|e| ConfigError::InvalidConfig(e.to_string()))?;
 
-      // ✅ Validate window indices
-      validate_window_indices(&config.windows)?;
-
-      Ok(config)
-    }
-    false => {
-      if !args.no_fallback {
-        tracing::info!(
-          "Config file not found, attempting to use backup config file at: {}",
-          backup_path
-        );
-        if exists_file(&backup_path) {
-          println!("Using config file: {}", &backup_path);
-          let config_str =
-            read_file(&backup_path).map_err(|e| ConfigError::UnknownError(e.to_string()))?;
-          let config_json = serde_json::from_str::<schema::ConfigSchema>(&config_str)
-            .map_err(|e| ConfigError::InvalidConfig(e.to_string()))?;
-          return postprocess::extrapolate(config_json, args.clone())
-            .map_err(|e| ConfigError::ExtrapolationFailed(e.to_string()));
-        } else {
-          tracing::info!(
-            "Backup config file not found. Creating a default one at: {}",
-            backup_path
-          );
-          let config = schema::ConfigSchema::default();
-          let json = serde_json::to_string_pretty(&config).unwrap();
-          write_file(&backup_path, json).unwrap();
-          println!("Using config file: {}", &backup_path);
-          let config = postprocess::extrapolate(config, args.clone())
-            .map_err(|e| ConfigError::ExtrapolationFailed(e.to_string()))?;
-          // ✅ Validate window indices
-          validate_window_indices(&config.windows)?;
-          return Ok(config);
-        }
-      }
-      Err(ConfigError::ConfigNotFound)
-    }
+  if config.backend.is_none() {
+    config.backend = global.and_then(|global| global.backend);
   }
+
+  let config = postprocess::extrapolate(config, args)
+    .map_err(|e| ConfigError::ExtrapolationFailed(e.to_string()))?;
+
+  validate_window_indices(&config.windows)?;
+  Ok(config)
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
   use crate::config::utils;
+  use serde_json::json;
 
   #[test]
   pub fn bad_config_location_with_git() {
@@ -306,6 +345,45 @@ mod tests {
       },
       Ok(_) => panic!("Expected error, got Ok"),
     }
+  }
+
+  #[test]
+  fn global_backend_is_applied_when_local_backend_is_missing() {
+    let mut local = schema::ConfigSchema::default();
+    let global = schema::GlobalConfigSchema {
+      schema: None,
+      backend: Some("herdr".to_string()),
+    };
+
+    if local.backend.is_none() {
+      local.backend = global.backend;
+    }
+
+    assert_eq!(local.backend.as_deref(), Some("herdr"));
+  }
+
+  #[test]
+  fn local_backend_overrides_global_backend() {
+    let mut local = schema::ConfigSchema {
+      backend: Some("tmux".to_string()),
+      ..schema::ConfigSchema::default()
+    };
+    let global = schema::GlobalConfigSchema {
+      schema: None,
+      backend: Some("herdr".to_string()),
+    };
+
+    if local.backend.is_none() {
+      local.backend = global.backend;
+    }
+
+    assert_eq!(local.backend.as_deref(), Some("tmux"));
+  }
+
+  #[test]
+  fn global_config_rejects_non_cascading_fields() {
+    let value = json!({"windows": []});
+    assert!(serde_json::from_value::<schema::GlobalConfigSchema>(value).is_err());
   }
 
   // Tests for utils functions

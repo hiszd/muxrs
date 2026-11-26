@@ -20,6 +20,22 @@ pub struct ConfigSchema {
   pub backend: Option<String>,
 }
 
+/// Global settings that cascade into local configurations.
+///
+/// Global configuration is intentionally limited to user-level defaults. The
+/// workspace layout, session name, windows, and panes remain local to a
+/// project. A local `backend` overrides this global backend when specified.
+#[derive(Deserialize, Debug, Clone, Default)]
+#[serde(deny_unknown_fields)]
+pub struct GlobalConfigSchema {
+  /// Optional JSON Schema reference used by editor/LSP integrations.
+  #[serde(rename = "$schema", default)]
+  pub schema: Option<String>,
+  /// Default backend used when the local config does not specify one.
+  #[serde(default)]
+  pub backend: Option<String>,
+}
+
 impl ConfigSchema {
   /// Creates a new ConfigSchema with the given session and windows.
   #[allow(dead_code)]

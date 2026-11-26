@@ -12,7 +12,7 @@ and startup commands.
 ## Key Features
 
 - **Git-aware**: Automatically detects git repository root to locate config files
-- **Flexible configuration**: Reads from specified path, git root, or XDG config directory
+- **Flexible configuration**: Reads global defaults plus local config from a specified path, git root, or XDG config directory
 - **Multiple windows & panes**: Configure complex layouts with startup commands
 - **Variable extrapolation**: Use dynamic variables like `%current_directory%` in configs
 - **Automatic fallback**: Falls back to `~/.config/muxrs/muxrs.json` when no config found
@@ -88,11 +88,12 @@ detached; this does not change the existence policy.
 ### Backends
 
 muxrs uses tmux by default. Select Herdr explicitly with `--backend herdr`, set
-`MUXRS_BACKEND=herdr`, or set `"backend": "herdr"` in the configuration. The
+`MUXRS_BACKEND=herdr`, or set `"backend": "herdr"` in either the global or local
+configuration. The local configuration overrides the global configuration. The
 precedence is:
 
 ```text
---backend > MUXRS_BACKEND > config.backend > tmux
+--backend > MUXRS_BACKEND > merged config.backend (local over global) > tmux
 ```
 
 Backend names are case-insensitive. Herdr must be installed and available in
@@ -117,11 +118,62 @@ collision-resistant name such as `%selected_directory_short%-%project_hash_short
 
 ### Config Location Priority
 
-muxrs looks for `muxrs.json` in the following order:
+muxrs always loads `~/.config/muxrs/global.jsonc` when it exists and uses it as a
+base configuration. The local `muxrs.json` is then merged on top, so local
+values override global values.
+
+The local file is resolved in this order:
 
 1. Path specified by `--config` flag
 2. `[git_root]/muxrs.json` (if git mode is enabled)
-3. `~/.config/muxrs/muxrs.json` (fallback, unless `--no-fallback` is set)
+3. `[specified_path]/muxrs.json` (if path is provided)
+4. `~/.config/muxrs/muxrs.json` (fallback, unless `--no-fallback` is set)
+
+### Global Configuration
+
+The optional global defaults file is:
+
+```text
+~/.config/muxrs/global.jsonc
+```
+
+It uses JSONC, so `//` and `/* ... */` comments are supported. The matching
+JSON Schema is available at `config/global.schema.json`.
+
+To populate the global config and its schema from the repository examples:
+
+```bash
+mkdir -p ~/.config/muxrs
+cp config/global.jsonc config/global.schema.json ~/.config/muxrs/
+```
+
+The config contains a relative `"$schema": "./global.schema.json"` reference,
+so JSON language servers can find the schema beside the config file. Then edit
+`~/.config/muxrs/global.jsonc` and choose either `"tmux"` or `"herdr"` for
+`backend`. The file is intentionally small and currently contains only
+cascading user-level settings.
+Currently, that is the default `backend`. Session names, starting directories,
+windows, panes, commands, layouts, and environment variables remain local to a
+project. The standard fallback workspace at
+`~/.config/muxrs/muxrs.json` remains unchanged and is still used when no local
+project config is found.
+
+For example, to make Herdr the global default, edit the populated file to:
+
+```jsonc
+{
+  "backend": "herdr"
+}
+```
+
+A project can opt back into tmux with its local `muxrs.json`; the local value
+always wins over the global default:
+
+```json
+{
+  "backend": "tmux"
+}
+```
 
 ### Configuration Schema
 

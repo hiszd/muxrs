@@ -1,0 +1,20 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/hiszd/muxrs/global.schema.json",
+  "title": "muxrs global configuration",
+  "description": "Global cascading defaults for muxrs. Project session, window, and pane configuration remains local to muxrs.json.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Path or URI of the JSON Schema used by the editor/LSP."
+    },
+    "backend": {
+      "type": "string",
+      "enum": ["tmux", "herdr"],
+      "description": "Default backend used when the local config does not specify one. --backend and MUXRS_BACKEND still take precedence.",
+      "default": "tmux"
+    }
+  },
+  "additionalProperties": false
+}

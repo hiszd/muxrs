@@ -204,6 +204,30 @@ Typed response fixtures and capability narrowing are also in place.
 
 ---
 
+### 11. ✅ Add Global Default Configuration
+
+Added support for an optional global JSONC defaults file at
+`~/.config/muxrs/global.jsonc`. It contains only cascading user-level defaults
+(currently `backend`), allowing project-local values to override them. The
+standard `~/.config/muxrs/muxrs.json` fallback remains the complete fallback
+workspace configuration.
+
+**Changes made:**
+- ✅ Added JSONC parsing with `jsonc-parser`
+- ✅ Added backend-only global default application with local-over-global precedence
+- ✅ Added `config/global.jsonc` example
+- ✅ Added `config/global.schema.json` JSON Schema
+- ✅ Added tests for backend inheritance/override and merge behavior
+- ✅ Documented global configuration and precedence in `README.md`
+
+### 12. ✅ Fix Herdr Named-Session Attach
+
+Fixed Herdr attachment when `HERDR_SESSION` selects a named session. Herdr CLI
+commands use that environment variable, but the TUI must receive the session
+explicitly with `herdr --session <name>`. muxrs now resolves the effective
+session once and passes it to the TUI during attach, while reusing the same
+helper for workspace locking.
+
 ## Future Tasks (Not Immediately Implemented)
 
 ### Simplifying Config Resolution

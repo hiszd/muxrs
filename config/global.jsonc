@@ -1,0 +1,10 @@
+// muxrs global cascading defaults.
+// Copy this file to ~/.config/muxrs/global.jsonc.
+// Project session, window, pane, command, and layout configuration remains local.
+{
+  // Relative to this file, use ~/.config/muxrs/global.schema.json.
+  "$schema": "./global.schema.json",
+
+  // Available values: "tmux" or "herdr".
+  "backend": "tmux"
+}
