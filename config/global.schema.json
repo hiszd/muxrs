@@ -11,9 +11,15 @@
     },
     "backend": {
       "type": "string",
-      "enum": ["tmux", "herdr"],
+      "enum": ["tmux", "herdr", "zmux"],
       "description": "Default backend used when the local config does not specify one. --backend and MUXRS_BACKEND still take precedence.",
       "default": "tmux"
+    },
+    "if_exists": {
+      "type": "string",
+      "enum": ["reuse", "fail", "replace", "prompt"],
+      "description": "Default action when a workspace with the configured name already exists. --if-exists, MUXRS_IF_EXISTS, and local config still take precedence.",
+      "default": "prompt"
     }
   },
   "additionalProperties": false

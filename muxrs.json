@@ -1,5 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/hiszd/muxrs/main/muxrs-schema.json",
+  "backend": "zmux",
   "before_script": null,
   "session": {
     "environment": null,

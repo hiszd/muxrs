@@ -1,6 +1,21 @@
+use std::collections::{
+  BTreeMap,
+  HashMap,
+};
+
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use serde::{
+  Deserialize,
+  Serialize,
+};
+
+/// Generates the JSON Schema for the `if_exists` selector.
+fn existing_workspace_policy_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+  schemars::json_schema!({
+    "type": ["string", "null"],
+    "enum": ["reuse", "fail", "replace", "prompt", null]
+  })
+}
 
 /// Represents the complete muxrs configuration loaded from muxrs.json.
 ///
@@ -19,6 +34,13 @@ pub struct ConfigSchema {
   /// then this field. Selector names are case-insensitive.
   #[serde(default)]
   pub backend: Option<String>,
+  /// Default action when a workspace with the configured name already exists.
+  ///
+  /// Resolution precedence is `--if-exists`, `MUXRS_IF_EXISTS`, local config,
+  /// global config, then `prompt`. Invalid values warn and fall back.
+  #[serde(default)]
+  #[schemars(schema_with = "existing_workspace_policy_schema")]
+  pub if_exists: Option<String>,
   /// Script to run before building the workspace (new workspaces only).
   ///
   /// Runs via `sh -c`. A non-zero exit aborts workspace creation. Supports
@@ -31,7 +53,7 @@ pub struct ConfigSchema {
 ///
 /// Global configuration is intentionally limited to user-level defaults. The
 /// workspace layout, session name, windows, and panes remain local to a
-/// project. A local `backend` overrides this global backend when specified.
+/// project. Local `backend` and `if_exists` values override these defaults.
 #[derive(Deserialize, Debug, Clone, Default)]
 #[serde(deny_unknown_fields)]
 pub struct GlobalConfigSchema {
@@ -41,6 +63,9 @@ pub struct GlobalConfigSchema {
   /// Default backend used when the local config does not specify one.
   #[serde(default)]
   pub backend: Option<String>,
+  /// Default existence policy used when the local config does not specify one.
+  #[serde(default)]
+  pub if_exists: Option<String>,
 }
 
 impl ConfigSchema {
@@ -51,6 +76,7 @@ impl ConfigSchema {
       session,
       windows,
       backend: None,
+      if_exists: None,
       before_script: None,
     }
   }
@@ -61,6 +87,7 @@ impl Default for ConfigSchema {
     ConfigSchema {
       before_script: None,
       backend: None,
+      if_exists: None,
       session: SessionSchema {
         name: "%selected_directory_short%".to_string(),
         starting_dir: Some("%selected_directory%".to_string()),
@@ -77,6 +104,7 @@ impl Default for ConfigSchema {
           command_before: None,
           environment: None,
           panes: Some(vec![PaneSchema {
+            name: None,
             command: Some(vec!["nvim".to_string()]),
             is_vertical_split: None,
             starting_dir: None,
@@ -155,6 +183,11 @@ pub struct WindowSchema {
 /// Defines a pane within a window.
 #[derive(JsonSchema, Serialize, Deserialize, Debug, Clone)]
 pub struct PaneSchema {
+  /// Optional pane name.
+  ///
+  /// The zmux backend uses this as the Tab name. tmux and Herdr reject named panes.
+  #[serde(default)]
+  pub name: Option<String>,
   /// Commands to execute in this pane, in order.
   pub command: Option<Vec<String>>,
   /// If true, split vertically; if false or None, split horizontally.

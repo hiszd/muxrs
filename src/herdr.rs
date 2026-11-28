@@ -16,18 +16,37 @@
 //! - `herdr workspace focus / close`
 //! - `herdr` (launches the TUI client; used for attach)
 
-use std::os::unix::process::CommandExt;
-use std::process::{Command, Stdio};
+use std::{
+  os::unix::process::CommandExt,
+  process::{
+    Command,
+    Stdio,
+  },
+};
 
 use fs2::FileExt;
-use serde::Deserialize;
-use serde::de::DeserializeOwned;
+use serde::{
+  Deserialize,
+  de::DeserializeOwned,
+};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
+use sha2::{
+  Digest,
+  Sha256,
+};
 
 use crate::backend::{
-  ApplyOutcome, Backend, BackendCapabilities, BackendError, CommandSpec, ExistingWorkspacePolicy,
-  PanePlan, SplitDirection, WorkspaceHandle, WorkspacePlan, run_before_script,
+  ApplyOutcome,
+  Backend,
+  BackendCapabilities,
+  BackendError,
+  CommandSpec,
+  ExistingWorkspacePolicy,
+  PanePlan,
+  SplitDirection,
+  WorkspaceHandle,
+  WorkspacePlan,
+  run_before_script,
 };
 
 /// Herdr implementation of the `Backend` trait.
@@ -78,9 +97,7 @@ struct PaneSummary {
 }
 
 impl HerdrBackend {
-  pub fn new() -> HerdrBackend {
-    HerdrBackend
-  }
+  pub fn new() -> HerdrBackend { HerdrBackend }
 
   /// Run a `herdr` subcommand and parse its JSON response.
   fn herdr(&self, args: &[&str]) -> Result<Value, BackendError> {
@@ -206,18 +223,20 @@ impl HerdrBackend {
 }
 
 impl Default for HerdrBackend {
-  fn default() -> Self {
-    Self::new()
-  }
+  fn default() -> Self { Self::new() }
 }
 
 impl Backend for HerdrBackend {
   fn capabilities(&self) -> BackendCapabilities {
     BackendCapabilities {
       explicit_window_indices: false,
+      window_working_directories: true,
       pane_working_directories: true,
       pane_environment_variables: true,
       session_environment_variables: false,
+      scoped_environment_variables: false,
+      pane_splits: true,
+      pane_names: false,
       layouts: false,
       pane_focus: false,
       direct_process_execution: false,
@@ -237,7 +256,10 @@ impl Backend for HerdrBackend {
   ) -> Result<ApplyOutcome, BackendError> {
     match policy {
       ExistingWorkspacePolicy::Reconcile => {
-        return Err(BackendError::Unsupported(format!("{policy:?} for the Herdr backend")));
+        return Err(BackendError::Unsupported(
+          "reconciliation for the Herdr backend; use `--if-exists reuse` or replace manually"
+            .into(),
+        ));
       }
       ExistingWorkspacePolicy::Reuse
       | ExistingWorkspacePolicy::Fail

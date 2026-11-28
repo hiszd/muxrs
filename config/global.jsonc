@@ -5,6 +5,9 @@
   // Relative to this file, use ~/.config/muxrs/global.schema.json.
   "$schema": "./global.schema.json",
 
-  // Available values: "tmux" or "herdr".
-  "backend": "tmux"
+  // Available values: "tmux", "herdr", or "zmux".
+  "backend": "tmux",
+
+  // Available values: "reuse", "fail", "replace", or "prompt".
+  "if_exists": "prompt"
 }

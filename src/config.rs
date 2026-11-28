@@ -32,8 +32,14 @@ pub mod utils;
 use std::collections::HashSet;
 
 use serde_json::Value;
-
-use utils::{append_path, exists_file, git_path, read_file, resolve_path, write_file};
+use utils::{
+  append_path,
+  exists_file,
+  git_path,
+  read_file,
+  resolve_path,
+  write_file,
+};
 
 #[allow(dead_code)]
 #[derive(thiserror::Error, Debug)]
@@ -331,6 +337,32 @@ pub fn resolve_window_indices(
   Ok(())
 }
 
+/// Resolve the config-level existence policy with local-over-global fallback.
+///
+/// Invalid selectors warn and are skipped so that a lower-priority valid value
+/// can be used.
+fn resolve_config_if_exists(local: Option<String>, global: Option<String>) -> Option<String> {
+  if let Some(selector) = local {
+    match crate::backend::ExistingWorkspacePolicy::parse(&selector) {
+      Ok(_) => return Some(selector),
+      Err(error) => tracing::warn!(
+        "ignoring invalid config if_exists selector '{selector}': {error}; trying global default"
+      ),
+    }
+  }
+
+  if let Some(selector) = global {
+    match crate::backend::ExistingWorkspacePolicy::parse(&selector) {
+      Ok(_) => return Some(selector),
+      Err(error) => tracing::warn!(
+        "ignoring invalid global if_exists selector '{selector}': {error}; using prompt"
+      ),
+    }
+  }
+
+  None
+}
+
 /// Load the local config and apply the supported global cascading defaults.
 #[allow(dead_code)]
 pub fn get_config(args: crate::Args) -> Result<schema::ConfigSchema, ConfigError> {
@@ -339,9 +371,13 @@ pub fn get_config(args: crate::Args) -> Result<schema::ConfigSchema, ConfigError
   let mut config = serde_json::from_value::<schema::ConfigSchema>(local)
     .map_err(|e| ConfigError::InvalidConfig(e.to_string()))?;
 
+  let (global_backend, global_if_exists) = global
+    .map(|global| (global.backend, global.if_exists))
+    .unwrap_or((None, None));
   if config.backend.is_none() {
-    config.backend = global.and_then(|global| global.backend);
+    config.backend = global_backend;
   }
+  config.if_exists = resolve_config_if_exists(config.if_exists.take(), global_if_exists);
 
   let config = postprocess::extrapolate(config, args)
     .map_err(|e| ConfigError::ExtrapolationFailed(e.to_string()))?;
@@ -352,9 +388,10 @@ pub fn get_config(args: crate::Args) -> Result<schema::ConfigSchema, ConfigError
 
 #[cfg(test)]
 mod tests {
+  use serde_json::json;
+
   use super::*;
   use crate::config::utils;
-  use serde_json::json;
 
   #[test]
   pub fn bad_config_location_with_git() {
@@ -370,7 +407,8 @@ mod tests {
       print_schema: false,
       verify: false,
       backend: None,
-      if_exists: crate::backend::ExistingWorkspacePolicy::Reuse,
+      if_exists: None,
+      socket: None,
     };
     match get_config(args) {
       Err(e) => match e {
@@ -394,7 +432,8 @@ mod tests {
       print_schema: false,
       verify: false,
       backend: None,
-      if_exists: crate::backend::ExistingWorkspacePolicy::Reuse,
+      if_exists: None,
+      socket: None,
     };
     match get_config(args) {
       Err(e) => match e {
@@ -411,6 +450,7 @@ mod tests {
     let global = schema::GlobalConfigSchema {
       schema: None,
       backend: Some("herdr".to_string()),
+      if_exists: None,
     };
 
     if local.backend.is_none() {
@@ -429,6 +469,7 @@ mod tests {
     let global = schema::GlobalConfigSchema {
       schema: None,
       backend: Some("herdr".to_string()),
+      if_exists: None,
     };
 
     if local.backend.is_none() {
@@ -436,6 +477,30 @@ mod tests {
     }
 
     assert_eq!(local.backend.as_deref(), Some("tmux"));
+  }
+
+  #[test]
+  fn config_if_exists_prefers_valid_local_then_global() {
+    assert_eq!(
+      resolve_config_if_exists(Some("fail".into()), Some("reuse".into())).as_deref(),
+      Some("fail")
+    );
+    assert_eq!(resolve_config_if_exists(None, Some("reuse".into())).as_deref(), Some("reuse"));
+  }
+
+  #[test]
+  fn invalid_config_if_exists_skips_to_global_or_prompt() {
+    assert_eq!(
+      resolve_config_if_exists(Some("bogus".into()), Some("reuse".into())).as_deref(),
+      Some("reuse")
+    );
+    assert_eq!(resolve_config_if_exists(Some("bogus".into()), Some("also-bogus".into())), None);
+  }
+
+  #[test]
+  fn config_if_exists_defaults_to_none() {
+    let config = schema::ConfigSchema::default();
+    assert_eq!(config.if_exists, None);
   }
 
   #[test]
@@ -496,7 +561,8 @@ mod tests {
       print_schema: false,
       verify: false,
       backend: None,
-      if_exists: crate::backend::ExistingWorkspacePolicy::Reuse,
+      if_exists: None,
+      socket: None,
     };
     let conf = ArgumentConf::new(args);
     match conf.path {
@@ -519,7 +585,8 @@ mod tests {
       print_schema: false,
       verify: false,
       backend: None,
-      if_exists: crate::backend::ExistingWorkspacePolicy::Reuse,
+      if_exists: None,
+      socket: None,
     };
     let conf = ArgumentConf::new(args);
     match conf.path {
@@ -628,6 +695,7 @@ mod tests {
   pub fn test_pane_commands_extrapolated() {
     let config = schema::ConfigSchema {
       before_script: None,
+      if_exists: None,
       session: schema::SessionSchema {
         name: "test".into(),
         starting_dir: None,
@@ -643,6 +711,7 @@ mod tests {
         command_before: None,
         environment: None,
         panes: Some(vec![schema::PaneSchema {
+          name: None,
           command: Some(vec!["%current_directory_short%".to_string()]),
           is_vertical_split: None,
           focus: None,
@@ -665,7 +734,8 @@ mod tests {
       completions: None,
       path: None,
       backend: None,
-      if_exists: crate::backend::ExistingWorkspacePolicy::Reuse,
+      if_exists: None,
+      socket: None,
     };
     let result = postprocess::extrapolate(config, args).unwrap();
     let cmd = result.windows[0].panes.as_ref().unwrap()[0]
@@ -753,6 +823,7 @@ mod tests {
   pub fn test_command_before_extrapolated() {
     let config = schema::ConfigSchema {
       before_script: None,
+      if_exists: None,
       session: schema::SessionSchema {
         name: "test".into(),
         starting_dir: None,
@@ -774,7 +845,8 @@ mod tests {
       completions: None,
       path: None,
       backend: None,
-      if_exists: crate::backend::ExistingWorkspacePolicy::Reuse,
+      if_exists: None,
+      socket: None,
     };
     let result = postprocess::extrapolate(config, args).unwrap();
     let pre = result.session.command_before.unwrap();
@@ -926,6 +998,7 @@ mod tests {
   pub fn test_before_script_extrapolated() {
     let config = schema::ConfigSchema {
       before_script: Some("%current_directory_short%".to_string()),
+      if_exists: None,
       session: schema::SessionSchema {
         name: "test".into(),
         starting_dir: None,
@@ -947,7 +1020,8 @@ mod tests {
       completions: None,
       path: None,
       backend: None,
-      if_exists: crate::backend::ExistingWorkspacePolicy::Reuse,
+      if_exists: None,
+      socket: None,
     };
     let result = postprocess::extrapolate(config, args).unwrap();
     let script = result.before_script.unwrap();
@@ -1033,6 +1107,7 @@ mod tests {
   pub fn test_environment_extrapolated() {
     let config = schema::ConfigSchema {
       before_script: None,
+      if_exists: None,
       session: schema::SessionSchema {
         name: "test".into(),
         starting_dir: None,
@@ -1061,7 +1136,8 @@ mod tests {
       completions: None,
       path: None,
       backend: None,
-      if_exists: crate::backend::ExistingWorkspacePolicy::Reuse,
+      if_exists: None,
+      socket: None,
     };
     let result = postprocess::extrapolate(config, args).unwrap();
     let env = result.session.environment.unwrap();
@@ -1099,7 +1175,8 @@ mod tests {
       completions: None,
       path: Some(dir.to_string_lossy().to_string()),
       backend: None,
-      if_exists: crate::backend::ExistingWorkspacePolicy::Reuse,
+      if_exists: None,
+      socket: None,
     };
     let config = get_config(args).unwrap();
     assert_eq!(config.session.name, "local-test-session");
@@ -1137,7 +1214,8 @@ mod tests {
       completions: None,
       path: Some(dir_a.to_string_lossy().to_string()),
       backend: None,
-      if_exists: crate::backend::ExistingWorkspacePolicy::Reuse,
+      if_exists: None,
+      socket: None,
     };
     let config = get_config(args).unwrap();
     assert_eq!(config.session.name, "explicit-config");
@@ -1163,7 +1241,8 @@ mod tests {
       completions: None,
       path: Some(dir.to_string_lossy().to_string()),
       backend: None,
-      if_exists: crate::backend::ExistingWorkspacePolicy::Reuse,
+      if_exists: None,
+      socket: None,
     };
     match get_config(args) {
       Err(ConfigError::ConfigNotFound) => (),

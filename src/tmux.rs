@@ -11,11 +11,25 @@
 //! The `Session` struct is the main interface for interacting with a tmux session.
 //! It provides methods to create windows, split panes, send commands, and more.
 
-use crate::backend::{
-  ApplyOutcome, Backend, BackendCapabilities, BackendError, CommandSpec, ExistingWorkspacePolicy,
-  SplitDirection, WindowPlan, WorkspaceHandle, WorkspacePlan, run_before_script,
+use crate::{
+  backend::{
+    ApplyOutcome,
+    Backend,
+    BackendCapabilities,
+    BackendError,
+    CommandSpec,
+    ExistingWorkspacePolicy,
+    SplitDirection,
+    WindowPlan,
+    WorkspaceHandle,
+    WorkspacePlan,
+    run_before_script,
+  },
+  config::schema::{
+    SessionSchema,
+    WindowSchema,
+  },
 };
-use crate::config::schema::{SessionSchema, WindowSchema};
 
 pub mod command;
 pub mod query;
@@ -239,9 +253,13 @@ impl Session {
 pub fn tmux_capabilities() -> BackendCapabilities {
   BackendCapabilities {
     explicit_window_indices: true,
+    window_working_directories: true,
     pane_working_directories: true,
     pane_environment_variables: false,
     session_environment_variables: true,
+    scoped_environment_variables: true,
+    pane_splits: true,
+    pane_names: false,
     layouts: true,
     pane_focus: true,
     direct_process_execution: false,
@@ -258,21 +276,15 @@ pub fn tmux_capabilities() -> BackendCapabilities {
 pub struct TmuxBackend;
 
 impl TmuxBackend {
-  pub fn new() -> TmuxBackend {
-    TmuxBackend
-  }
+  pub fn new() -> TmuxBackend { TmuxBackend }
 }
 
 impl Default for TmuxBackend {
-  fn default() -> Self {
-    Self::new()
-  }
+  fn default() -> Self { Self::new() }
 }
 
 impl Backend for TmuxBackend {
-  fn capabilities(&self) -> BackendCapabilities {
-    tmux_capabilities()
-  }
+  fn capabilities(&self) -> BackendCapabilities { tmux_capabilities() }
 
   fn ensure_workspace(
     &mut self,
@@ -284,7 +296,9 @@ impl Backend for TmuxBackend {
 
     match policy {
       ExistingWorkspacePolicy::Reconcile => {
-        return Err(BackendError::Unsupported(format!("{policy:?} for the tmux backend")));
+        return Err(BackendError::Unsupported(
+          "reconciliation for the tmux backend; use `--if-exists reuse` or replace manually".into(),
+        ));
       }
       ExistingWorkspacePolicy::Reuse
       | ExistingWorkspacePolicy::Fail
@@ -305,9 +319,10 @@ impl Backend for TmuxBackend {
           id: plan.name.clone(),
         })),
         ExistingWorkspacePolicy::Fail => Err(BackendError::AlreadyExists(plan.name.clone())),
-        ExistingWorkspacePolicy::Replace => {
-          Err(BackendError::Unsupported("replace for the tmux backend".into()))
-        }
+        ExistingWorkspacePolicy::Replace => Err(BackendError::Unsupported(format!(
+          "replacement of tmux session '{}'; remove it with `tmux kill-session -t {}` first or choose `--if-exists reuse`/`--if-exists fail`",
+          plan.name, plan.name
+        ))),
         ExistingWorkspacePolicy::Prompt | ExistingWorkspacePolicy::Reconcile => {
           unreachable!("prompt is resolved before applying the policy")
         }

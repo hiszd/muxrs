@@ -1,0 +1,493 @@
+//! # zmux backend
+//!
+//! Implements [`Backend`](crate::backend::Backend) for zmux through its CLI.
+//!
+//! zmux's model maps onto muxrs as session -> Session, window -> Workspace,
+//! and pane -> Tab. A zmux Tab owns the PTY that a tmux pane would own, so
+//! pane commands are delivered with `cmd.tab.send` on the Tab identifier.
+//!
+//! The backend never links against zmux internals. Every operation is a
+//! `zmux run --string` script with explicit ids printed on stdout using a
+//! `MUXRS:` prefix, which keeps warning lines from being mistaken for ids.
+
+use std::{
+  os::unix::process::CommandExt,
+  process::{
+    Command,
+    Output,
+  },
+  thread,
+  time::Duration,
+};
+
+use crate::backend::{
+  ApplyOutcome,
+  Backend,
+  BackendCapabilities,
+  BackendError,
+  CommandSpec,
+  ExistingWorkspacePolicy,
+  WorkspaceHandle,
+  WorkspacePlan,
+  prompt_for_replacement,
+  run_before_script,
+};
+
+const SESSION_ID_PREFIX: &str = "MUXRS:SESSION_ID:";
+const SESSION_PREFIX: &str = "MUXRS:SESSION:";
+const WORKSPACE_PREFIX: &str = "MUXRS:WORKSPACE:";
+const TAB_PREFIX: &str = "MUXRS:TAB:";
+const MAX_SEND_CHARS: usize = 180;
+const SEND_DELAY: Duration = Duration::from_millis(100);
+
+/// Resolve the zmux socket from the CLI flag or `MUXRS_ZMUX_SOCKET`.
+pub fn socket(args: &crate::Args) -> Option<String> {
+  args.socket.clone().or_else(|| {
+    std::env::var("MUXRS_ZMUX_SOCKET")
+      .ok()
+      .filter(|value| !value.is_empty())
+  })
+}
+
+/// zmux implementation of the `Backend` trait.
+pub struct ZmuxBackend {
+  socket: Option<String>,
+}
+
+impl Default for ZmuxBackend {
+  fn default() -> Self { Self::new(None) }
+}
+
+impl ZmuxBackend {
+  pub fn new(socket: Option<&str>) -> ZmuxBackend {
+    ZmuxBackend {
+      socket: socket.map(str::to_owned),
+    }
+  }
+
+  /// Run a headless Lua script and return the process output.
+  fn run_script(
+    &self,
+    source: &str,
+    working_directory: Option<&str>,
+    environment: &[(String, String)],
+  ) -> Result<Output, BackendError> {
+    let mut command = Command::new("zmux");
+    command.arg("run");
+    if let Some(socket) = &self.socket {
+      command.arg("--socket").arg(socket);
+    }
+    if let Some(directory) = working_directory {
+      command.arg("--path").arg(directory);
+    }
+    command.arg("--string").arg(source);
+    for (key, value) in environment {
+      command.env(key, value);
+    }
+    let output = command
+      .output()
+      .map_err(|error| BackendError::CommandFailed(format!("failed to run zmux: {error}")))?;
+    if !output.status.success() {
+      let stderr = String::from_utf8_lossy(&output.stderr);
+      let stdout = String::from_utf8_lossy(&output.stdout);
+      return Err(BackendError::CommandFailed(format!(
+        "zmux run failed: {}",
+        if stderr.trim().is_empty() {
+          stdout.trim()
+        } else {
+          stderr.trim()
+        }
+      )));
+    }
+    Ok(output)
+  }
+
+  /// List the ids of all Sessions matching a name.
+  fn find_session(&self, name: &str) -> Result<Option<String>, BackendError> {
+    let source = format!(
+      "for _, session in ipairs(cmd.session.list()) do\n  if session.name == {} then\n    print(\"{SESSION_ID_PREFIX}\" .. session.id)\n  end\nend",
+      lua_string(name)
+    );
+    let output = self.run_script(&source, None, &[])?;
+    match parse_values(&output, SESSION_ID_PREFIX).as_slice() {
+      [] => Ok(None),
+      [id] => Ok(Some(id.clone())),
+      _ => Err(BackendError::AmbiguousWorkspace(name.to_owned())),
+    }
+  }
+
+  /// Create a Session and its initial Workspace.
+  fn create_session(
+    &self,
+    plan: &WorkspacePlan,
+    working_directory: &str,
+  ) -> Result<String, BackendError> {
+    let workspace_option = plan
+      .windows
+      .first()
+      .map(|window| format!("workspace_name = {},", lua_string(&window.name)))
+      .unwrap_or_default();
+    let source = format!(
+      "local id\ncmd.session.create({{ name = {}, {workspace_option} callback = function(value) id = value end }})\nif id == nil then error(\"session was not created\") end\nprint(\"{SESSION_PREFIX}\" .. id)",
+      lua_string(&plan.name)
+    );
+    let output = self.run_script(&source, Some(working_directory), &plan.environment)?;
+    require_one(&output, SESSION_PREFIX, "Session")
+  }
+
+  /// List the ids of the Workspaces in a Session.
+  fn workspace_ids(&self, session_id: &str) -> Result<Vec<String>, BackendError> {
+    let source = format!(
+      "for _, workspace in ipairs(cmd.workspace.list({{ session = {} }})) do\n  print(\"{WORKSPACE_PREFIX}\" .. workspace.id)\nend",
+      lua_string(session_id)
+    );
+    let output = self.run_script(&source, None, &[])?;
+    Ok(parse_values(&output, WORKSPACE_PREFIX))
+  }
+
+  /// Create a Workspace and return its id.
+  fn create_workspace(
+    &self,
+    session_id: &str,
+    name: &str,
+    working_directory: &str,
+  ) -> Result<String, BackendError> {
+    let source = format!(
+      "local id\ncmd.workspace.create({{ session = {}, name = {}, working_directory = {}, callback = function(value) id = value end }})\nif id == nil then error(\"workspace was not created\") end\nprint(\"{WORKSPACE_PREFIX}\" .. id)",
+      lua_string(session_id),
+      lua_string(name),
+      lua_string(working_directory)
+    );
+    let output = self.run_script(&source, None, &[])?;
+    require_one(&output, WORKSPACE_PREFIX, "Workspace")
+  }
+
+  /// Rename the initial Workspace and set its working directory.
+  fn configure_workspace(
+    &self,
+    id: &str,
+    name: &str,
+    working_directory: &str,
+  ) -> Result<(), BackendError> {
+    let source = format!(
+      "cmd.workspace.update({{ id = {}, name = {}, working_directory = {} }})",
+      lua_string(id),
+      lua_string(name),
+      lua_string(working_directory)
+    );
+    self.run_script(&source, None, &[]).map(|_| ())
+  }
+
+  /// Create a Tab in a Workspace and return its id.
+  fn create_tab(&self, workspace_id: &str, name: Option<&str>) -> Result<String, BackendError> {
+    let name_option = name
+      .map(|name| format!("name = {},", lua_string(name)))
+      .unwrap_or_default();
+    let source = format!(
+      "local id\ncmd.tab.create({{ workspace = {}, {name_option} callback = function(value) id = value end }})\nif id == nil then error(\"tab was not created\") end\nprint(\"{TAB_PREFIX}\" .. id)",
+      lua_string(workspace_id)
+    );
+    let output = self.run_script(&source, None, &[])?;
+    require_one(&output, TAB_PREFIX, "Tab")
+  }
+
+  /// Queue text for a Tab's PTY in bounded chunks.
+  ///
+  /// zmux reserves pending text from a 255-character Server-wide budget. Each
+  /// chunk stays below that limit and a short delay lets the PTY writer drain
+  /// before the next chunk is queued.
+  fn send_text(&self, tab_id: &str, text: &str) -> Result<(), BackendError> {
+    for chunk in text_chunks(text, MAX_SEND_CHARS) {
+      let source =
+        format!("cmd.tab.send({{ id = {}, text = {} }})", lua_string(tab_id), lua_string(&chunk));
+      self.run_script(&source, None, &[])?;
+      thread::sleep(SEND_DELAY);
+    }
+    Ok(())
+  }
+
+  /// Focus the selected Workspace and Tab.
+  fn focus(&self, workspace_id: Option<&str>, tab_id: Option<&str>) -> Result<(), BackendError> {
+    let mut source = String::new();
+    if let Some(workspace_id) = workspace_id {
+      source.push_str(&format!("cmd.workspace.focus({{ id = {} }})\n", lua_string(workspace_id)));
+    }
+    if let Some(tab_id) = tab_id {
+      source.push_str(&format!("cmd.tab.focus({{ id = {} }})", lua_string(tab_id)));
+    }
+    if source.is_empty() {
+      return Ok(());
+    }
+    self.run_script(&source, None, &[]).map(|_| ())
+  }
+
+  /// Remove a Session by id.
+  fn remove_session(&self, session_id: &str) -> Result<(), BackendError> {
+    let source = format!("cmd.session.remove({{ id = {} }})", lua_string(session_id));
+    self.run_script(&source, None, &[]).map(|_| ())
+  }
+
+  /// Resolve an existing Session according to the configured policy.
+  fn handle_existing(
+    &self,
+    id: &str,
+    name: &str,
+    policy: ExistingWorkspacePolicy,
+    replacing: bool,
+  ) -> Result<Option<WorkspaceHandle>, BackendError> {
+    let effective_policy = if policy == ExistingWorkspacePolicy::Prompt {
+      prompt_for_replacement(name)?
+    } else {
+      policy
+    };
+    match effective_policy {
+      ExistingWorkspacePolicy::Reuse => Ok(Some(WorkspaceHandle {
+        id: name.to_owned(),
+      })),
+      ExistingWorkspacePolicy::Fail => Err(BackendError::AlreadyExists(name.to_owned())),
+      ExistingWorkspacePolicy::Replace if replacing => {
+        self.remove_session(id)?;
+        Ok(None)
+      }
+      ExistingWorkspacePolicy::Replace => {
+        Err(BackendError::CommandFailed(format!("session '{name}' appeared during replacement")))
+      }
+      ExistingWorkspacePolicy::Prompt | ExistingWorkspacePolicy::Reconcile => {
+        unreachable!("prompt is resolved before applying the policy")
+      }
+    }
+  }
+}
+
+impl Backend for ZmuxBackend {
+  fn capabilities(&self) -> BackendCapabilities {
+    BackendCapabilities {
+      explicit_window_indices: false,
+      window_working_directories: true,
+      pane_working_directories: false,
+      pane_environment_variables: false,
+      session_environment_variables: true,
+      scoped_environment_variables: false,
+      pane_splits: false,
+      pane_names: true,
+      layouts: false,
+      pane_focus: true,
+      direct_process_execution: false,
+      output_capture: false,
+      wait_for_output: false,
+      attach: true,
+      reconciliation: false,
+      worktrees: false,
+      notifications: false,
+    }
+  }
+
+  fn ensure_workspace(
+    &mut self,
+    plan: &WorkspacePlan,
+    policy: ExistingWorkspacePolicy,
+  ) -> Result<ApplyOutcome, BackendError> {
+    if policy == ExistingWorkspacePolicy::Reconcile {
+      return Err(BackendError::Unsupported(
+        "reconciliation for the zmux backend; use `--if-exists reuse` or replace manually".into(),
+      ));
+    }
+
+    if let Some(id) = self.find_session(&plan.name)?
+      && let Some(handle) = self.handle_existing(&id, &plan.name, policy, true)?
+    {
+      return Ok(ApplyOutcome::Reused(handle));
+    }
+
+    run_before_script(plan)?;
+
+    let starting_dir = plan.starting_dir.clone().unwrap_or_else(|| ".".to_owned());
+    let session_id = match self.create_session(plan, &starting_dir) {
+      Ok(id) => id,
+      Err(create_error) => match self.find_session(&plan.name)? {
+        Some(id) => {
+          let handle = self.handle_existing(&id, &plan.name, policy, false)?;
+          return match handle {
+            Some(handle) => Ok(ApplyOutcome::Reused(handle)),
+            None => Err(create_error),
+          };
+        }
+        None => return Err(create_error),
+      },
+    };
+
+    let configuration = (|| -> Result<(Option<String>, Option<String>), BackendError> {
+      let mut active_workspace = None;
+      let mut active_tab = None;
+
+      for (index, window) in plan.windows.iter().enumerate() {
+        let window_dir = window
+          .starting_dir
+          .clone()
+          .unwrap_or_else(|| starting_dir.clone());
+        let workspace_id = if index == 0 {
+          let id = self
+            .workspace_ids(&session_id)?
+            .first()
+            .cloned()
+            .ok_or_else(|| {
+              BackendError::ParseError("Session has no initial Workspace".to_owned())
+            })?;
+          self.configure_workspace(&id, &window.name, &window_dir)?;
+          id
+        } else {
+          self.create_workspace(&session_id, &window.name, &window_dir)?
+        };
+
+        for pane in window.panes.iter() {
+          let tab_id = self.create_tab(&workspace_id, pane.name.as_deref())?;
+          for pre in [&plan.command_before, &window.command_before]
+            .into_iter()
+            .flatten()
+          {
+            self.send_text(&tab_id, &format!("{pre}\n"))?;
+          }
+          for command in &pane.commands {
+            let CommandSpec::Shell(command) = command;
+            self.send_text(&tab_id, &format!("{command}\n"))?;
+          }
+          if pane.focus {
+            active_tab = Some(tab_id);
+          }
+        }
+
+        if window.active {
+          active_workspace = Some(workspace_id);
+        }
+      }
+
+      Ok((active_workspace, active_tab))
+    })();
+
+    let (workspace_id, tab_id) = match configuration {
+      Ok(selection) => selection,
+      Err(error) => {
+        let cleanup = self.remove_session(&session_id);
+        return Err(match cleanup {
+          Ok(()) => error,
+          Err(cleanup_error) => {
+            BackendError::CommandFailed(format!("{error}; cleanup failed: {cleanup_error}"))
+          }
+        });
+      }
+    };
+
+    self.focus(workspace_id.as_deref(), tab_id.as_deref())?;
+    Ok(ApplyOutcome::Created(WorkspaceHandle {
+      id: plan.name.clone(),
+    }))
+  }
+
+  fn attach(&mut self, handle: &WorkspaceHandle) -> Result<(), BackendError> {
+    let mut command = Command::new("zmux");
+    command.arg("attach").arg(&handle.id);
+    if let Some(socket) = &self.socket {
+      command.arg("--socket").arg(socket);
+    }
+    let error = command.exec();
+    Err(BackendError::CommandFailed(format!("failed to attach to zmux: {error}")))
+  }
+}
+
+/// Escape a string for use as a Lua literal.
+fn lua_string(value: &str) -> String {
+  let mut escaped = String::from("\"");
+  for character in value.chars() {
+    match character {
+      '\\' => escaped.push_str("\\\\"),
+      '"' => escaped.push_str("\\\""),
+      '\n' => escaped.push_str("\\n"),
+      '\r' => escaped.push_str("\\r"),
+      '\t' => escaped.push_str("\\t"),
+      character if character.is_control() => {
+        escaped.push_str(&format!("\\{:03}", character as u32));
+      }
+      character => escaped.push(character),
+    }
+  }
+  escaped.push('"');
+  escaped
+}
+
+/// Extract values printed with a known prefix from command output.
+fn parse_values(output: &Output, prefix: &str) -> Vec<String> {
+  let stdout = String::from_utf8_lossy(&output.stdout);
+  stdout
+    .lines()
+    .filter_map(|line| line.strip_prefix(prefix))
+    .map(str::trim)
+    .map(str::to_owned)
+    .collect()
+}
+
+/// Require exactly one prefixed value in command output.
+fn require_one(output: &Output, prefix: &str, label: &str) -> Result<String, BackendError> {
+  match parse_values(output, prefix).as_slice() {
+    [value] => Ok(value.clone()),
+    values => {
+      Err(BackendError::ParseError(format!("expected one {label} id, found {}", values.len())))
+    }
+  }
+}
+
+/// Split text into chunks of at most `max` characters.
+fn text_chunks(text: &str, max: usize) -> Vec<String> {
+  let mut chunks = Vec::new();
+  let mut current = String::new();
+  let mut length = 0;
+  for character in text.chars() {
+    if length == max {
+      chunks.push(std::mem::take(&mut current));
+      length = 0;
+    }
+    current.push(character);
+    length += 1;
+  }
+  if !current.is_empty() {
+    chunks.push(current);
+  }
+  chunks
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn lua_string_escapes_command_text() {
+    assert_eq!(lua_string("say \"hi\"\nnext\\line"), "\"say \\\"hi\\\"\\nnext\\\\line\"");
+  }
+
+  #[test]
+  fn text_chunks_respect_character_limit() {
+    assert_eq!(text_chunks("abcdef", 2), vec!["ab", "cd", "ef"]);
+    assert!(text_chunks("", 2).is_empty());
+  }
+
+  #[test]
+  fn parse_values_ignores_unprefixed_output() {
+    let output = Output {
+      status: std::process::ExitStatus::default(),
+      stdout: b"warning\nMUXRS:SESSION:7\nother\n".to_vec(),
+      stderr: Vec::new(),
+    };
+    assert_eq!(parse_values(&output, SESSION_PREFIX), vec!["7"]);
+  }
+
+  #[test]
+  fn declares_only_supported_capabilities() {
+    let caps = ZmuxBackend::new(Some("test")).capabilities();
+    assert!(caps.pane_names);
+    assert!(caps.pane_focus);
+    assert!(caps.window_working_directories);
+    assert!(!caps.layouts);
+    assert!(!caps.pane_splits);
+    assert!(!caps.pane_working_directories);
+    assert!(!caps.scoped_environment_variables);
+  }
+}

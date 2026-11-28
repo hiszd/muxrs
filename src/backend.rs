@@ -7,8 +7,12 @@
 //! it to a [`Backend`]. Backend-specific details (target strings, `base-index`,
 //! `send-keys`) stay inside the concrete backend.
 
+use std::io::{
+  self,
+  Write,
+};
+
 use crate::config::schema::ConfigSchema;
-use std::io::{self, Write};
 
 /// Direction in which a pane is split relative to its sibling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,6 +33,8 @@ pub enum CommandSpec {
 /// A pane within a window.
 #[derive(Debug, Clone)]
 pub struct PanePlan {
+  /// Optional pane name; only backends with `pane_names` may use it.
+  pub name: Option<String>,
   /// Commands to run in this pane, in order.
   pub commands: Vec<CommandSpec>,
   /// Split direction relative to the previous pane; `None` for the root pane.
@@ -101,8 +107,8 @@ impl WorkspacePlan {
           .clone()
           .unwrap_or_default()
           .into_iter()
-          .enumerate()
-          .map(|(j, p)| PanePlan {
+          .map(|p| PanePlan {
+            name: p.name.clone(),
             commands: p
               .command
               .clone()
@@ -110,15 +116,13 @@ impl WorkspacePlan {
               .into_iter()
               .map(CommandSpec::Shell)
               .collect(),
-            split: if j == 0 {
-              None
-            } else {
-              Some(if p.is_vertical_split.unwrap_or(false) {
+            split: p.is_vertical_split.map(|vertical| {
+              if vertical {
                 SplitDirection::Vertical
               } else {
                 SplitDirection::Horizontal
-              })
-            },
+              }
+            }),
             starting_dir: p.starting_dir.clone(),
             env: p.env.clone().unwrap_or_default().into_iter().collect(),
             focus: p.focus.unwrap_or(false),
@@ -141,41 +145,153 @@ impl WorkspacePlan {
 
   /// Validate that the plan only uses features the backend supports.
   pub fn validate_against(&self, caps: &BackendCapabilities) -> Result<(), BackendError> {
-    if !caps.explicit_window_indices && self.windows.iter().any(|w| w.index.is_some()) {
-      return Err(BackendError::Unsupported("explicit window indices".to_string()));
-    }
-    if !caps.pane_working_directories
-      && self
-        .windows
-        .iter()
-        .any(|w| w.starting_dir.is_some() || w.panes.iter().any(|p| p.starting_dir.is_some()))
-    {
-      return Err(BackendError::Unsupported("per-window/per-pane working directories".to_string()));
-    }
-    if !caps.pane_environment_variables
-      && self
-        .windows
-        .iter()
-        .any(|w| w.panes.iter().any(|p| !p.env.is_empty()))
-    {
-      return Err(BackendError::Unsupported("per-pane process environment".to_string()));
-    }
-    if !caps.session_environment_variables
-      && (!self.environment.is_empty()
-        || self
-          .windows
-          .iter()
-          .any(|w| !w.environment.is_empty() || w.panes.iter().any(|p| !p.environment.is_empty())))
-    {
-      return Err(BackendError::Unsupported("session environment cascade".to_string()));
-    }
-    if !caps.layouts && self.windows.iter().any(|w| w.layout.is_some()) {
-      return Err(BackendError::Unsupported("window layouts".to_string()));
-    }
-    if !caps.pane_focus && self.windows.iter().any(|w| w.panes.iter().any(|p| p.focus)) {
-      return Err(BackendError::Unsupported("per-pane focus".to_string()));
+    if let Some(detail) = unsupported_details(self, caps).into_iter().next() {
+      return Err(BackendError::Unsupported(detail));
     }
     Ok(())
+  }
+}
+
+/// Describe unsupported plan fields with their config locations.
+fn unsupported_details(plan: &WorkspacePlan, caps: &BackendCapabilities) -> Vec<String> {
+  let mut details = Vec::new();
+
+  if !caps.explicit_window_indices {
+    for (index, window) in plan.windows.iter().enumerate() {
+      if let Some(value) = window.index {
+        details.push(format!(
+          "windows[{index}] ({:?}).index = {value} (explicit window indices are not supported)",
+          window.name
+        ));
+      }
+    }
+  }
+
+  if !caps.window_working_directories {
+    for (index, window) in plan.windows.iter().enumerate() {
+      if let Some(directory) = &window.starting_dir {
+        details.push(format!(
+          "windows[{index}] ({:?}).starting_dir = {directory:?} (window working directories are not supported)",
+          window.name
+        ));
+      }
+    }
+  }
+
+  if !caps.pane_working_directories {
+    for (index, window) in plan.windows.iter().enumerate() {
+      for (pane_index, pane) in window.panes.iter().enumerate() {
+        if let Some(directory) = &pane.starting_dir {
+          details.push(format!(
+            "windows[{index}] ({:?}).panes[{pane_index}].starting_dir = {directory:?} (per-pane working directories are not supported)",
+            window.name
+          ));
+        }
+      }
+    }
+  }
+
+  if !caps.pane_environment_variables {
+    for (index, window) in plan.windows.iter().enumerate() {
+      for (pane_index, pane) in window.panes.iter().enumerate() {
+        for (key, _) in &pane.env {
+          details.push(format!(
+            "windows[{index}] ({:?}).panes[{pane_index}].env key {key:?} (per-pane process environment is not supported)",
+            window.name
+          ));
+        }
+      }
+    }
+  }
+
+  if !caps.session_environment_variables {
+    for (key, _) in &plan.environment {
+      details.push(format!(
+        "session.environment key {key:?} (session environment variables are not supported)"
+      ));
+    }
+  }
+
+  if !caps.scoped_environment_variables {
+    for (index, window) in plan.windows.iter().enumerate() {
+      for (key, _) in &window.environment {
+        details.push(format!(
+          "windows[{index}] ({:?}).environment key {key:?} (window environment overrides are not supported)",
+          window.name
+        ));
+      }
+      for (pane_index, pane) in window.panes.iter().enumerate() {
+        for (key, _) in &pane.environment {
+          details.push(format!(
+            "windows[{index}] ({:?}).panes[{pane_index}].environment key {key:?} (pane environment overrides are not supported)",
+            window.name
+          ));
+        }
+      }
+    }
+  }
+
+  if !caps.layouts {
+    for (index, window) in plan.windows.iter().enumerate() {
+      if let Some(layout) = &window.layout {
+        details.push(format!(
+          "windows[{index}] ({:?}).layout = {layout:?} (window layouts are not supported)",
+          window.name
+        ));
+      }
+    }
+  }
+
+  if !caps.pane_splits {
+    for (index, window) in plan.windows.iter().enumerate() {
+      for (pane_index, pane) in window.panes.iter().enumerate() {
+        if let Some(direction) = pane.split {
+          details.push(format!(
+            "windows[{index}] ({:?}).panes[{pane_index}].is_vertical_split = {} (explicit pane split direction is not supported)",
+            window.name,
+            matches!(direction, SplitDirection::Vertical)
+          ));
+        }
+      }
+    }
+  }
+
+  if !caps.pane_focus {
+    for (index, window) in plan.windows.iter().enumerate() {
+      for (pane_index, pane) in window.panes.iter().enumerate() {
+        if pane.focus {
+          details.push(format!(
+            "windows[{index}] ({:?}).panes[{pane_index}].focus = true (per-pane focus is not supported)",
+            window.name
+          ));
+        }
+      }
+    }
+  }
+
+  if !caps.pane_names {
+    for (index, window) in plan.windows.iter().enumerate() {
+      for (pane_index, pane) in window.panes.iter().enumerate() {
+        if let Some(name) = &pane.name {
+          details.push(format!(
+            "windows[{index}] ({:?}).panes[{pane_index}].name = {name:?} (named panes are not supported)",
+            window.name
+          ));
+        }
+      }
+    }
+  }
+
+  details
+}
+
+/// Report unsupported plan features without failing, for best-effort backends.
+///
+/// Each mismatch is written both to the application log and to stderr with the
+/// exact config field that will be skipped.
+pub fn warn_unsupported(plan: &WorkspacePlan, caps: &BackendCapabilities, backend_name: &str) {
+  for detail in unsupported_details(plan, caps) {
+    tracing::warn!("{backend_name} backend cannot apply {detail}; skipping it");
   }
 }
 
@@ -221,9 +337,13 @@ pub struct PaneHandle {
 #[derive(Debug, Clone, Copy)]
 pub struct BackendCapabilities {
   pub explicit_window_indices: bool,
+  pub window_working_directories: bool,
   pub pane_working_directories: bool,
   pub pane_environment_variables: bool,
   pub session_environment_variables: bool,
+  pub scoped_environment_variables: bool,
+  pub pane_splits: bool,
+  pub pane_names: bool,
   pub layouts: bool,
   pub pane_focus: bool,
   pub direct_process_execution: bool,
@@ -238,7 +358,7 @@ pub struct BackendCapabilities {
 /// Errors raised by backend operations, independent of any backend.
 #[derive(thiserror::Error, Debug)]
 pub enum BackendError {
-  #[error("backend does not support feature: {0}")]
+  #[error("backend does not support: {0}")]
   Unsupported(String),
   #[error("workspace already exists: {0}")]
   AlreadyExists(String),
@@ -250,7 +370,12 @@ pub enum BackendError {
   ParseError(String),
   #[error("unknown backend error: {0}")]
   Unknown(String),
+  #[error("unknown existence policy: {0}")]
+  UnknownPolicy(String),
 }
+
+/// Environment variable that selects the default existence policy.
+pub const IF_EXISTS_ENV_VAR: &str = "MUXRS_IF_EXISTS";
 
 /// What to do if the target workspace already exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -265,6 +390,21 @@ pub enum ExistingWorkspacePolicy {
   Prompt,
   /// Update the existing workspace to match the plan.
   Reconcile,
+}
+
+impl ExistingWorkspacePolicy {
+  /// Parse a config or environment selector.
+  ///
+  /// `reconcile` is intentionally excluded because no backend supports it yet.
+  pub fn parse(selector: &str) -> Result<Self, BackendError> {
+    match selector.trim().to_ascii_lowercase().as_str() {
+      "reuse" => Ok(Self::Reuse),
+      "fail" => Ok(Self::Fail),
+      "replace" => Ok(Self::Replace),
+      "prompt" => Ok(Self::Prompt),
+      other => Err(BackendError::UnknownPolicy(other.to_string())),
+    }
+  }
 }
 
 /// Result of [`Backend::ensure_workspace`].
@@ -308,6 +448,7 @@ pub trait Backend {
 pub enum BackendKind {
   Tmux,
   Herdr,
+  Zmux,
 }
 
 impl BackendKind {
@@ -316,6 +457,7 @@ impl BackendKind {
     match s.to_lowercase().as_str() {
       "tmux" => Ok(BackendKind::Tmux),
       "herdr" => Ok(BackendKind::Herdr),
+      "zmux" => Ok(BackendKind::Zmux),
       other => Err(BackendError::Unknown(format!("unknown backend: {other}"))),
     }
   }
@@ -390,6 +532,64 @@ fn warn_invalid_backend_selectors_with_env(
   }
 }
 
+/// Resolve the effective existence policy: CLI flag > env var > config > prompt.
+///
+/// Invalid CLI values are rejected by clap. Invalid environment and config
+/// values warn and are skipped so that the next source can be used.
+pub fn resolve_existing_workspace_policy(
+  args: &crate::Args,
+  config: &ConfigSchema,
+) -> ExistingWorkspacePolicy {
+  let env_policy = std::env::var(IF_EXISTS_ENV_VAR).ok();
+  resolve_existing_workspace_policy_with_env(args, config, env_policy.as_deref())
+}
+
+fn resolve_existing_workspace_policy_with_env(
+  args: &crate::Args,
+  config: &ConfigSchema,
+  env_policy: Option<&str>,
+) -> ExistingWorkspacePolicy {
+  if let Some(policy) = args.if_exists {
+    return policy;
+  }
+
+  if let Some(selector) = env_policy.filter(|selector| !selector.trim().is_empty()) {
+    match ExistingWorkspacePolicy::parse(selector) {
+      Ok(policy) => return policy,
+      Err(error) => tracing::warn!(
+        "ignoring invalid {IF_EXISTS_ENV_VAR} selector '{selector}': {error}; using the next default"
+      ),
+    }
+  }
+
+  if let Some(selector) = &config.if_exists {
+    match ExistingWorkspacePolicy::parse(selector) {
+      Ok(policy) => return policy,
+      Err(error) => tracing::warn!(
+        "ignoring invalid config if_exists selector '{selector}': {error}; using prompt"
+      ),
+    }
+  }
+
+  ExistingWorkspacePolicy::Prompt
+}
+
+/// Warn when the resolved policy cannot be fully applied by the backend.
+///
+/// Tmux cannot replace an existing session. The warning is emitted before any
+/// backend work starts; the backend still reports the error if the session
+/// exists.
+pub fn warn_if_existing_workspace_policy_unsupported(
+  kind: BackendKind,
+  policy: ExistingWorkspacePolicy,
+) {
+  if kind == BackendKind::Tmux && policy == ExistingWorkspacePolicy::Replace {
+    tracing::warn!(
+      "tmux cannot replace an existing session; an existing session will cause an error"
+    );
+  }
+}
+
 /// Ask whether an existing workspace should be replaced.
 ///
 /// An empty response, EOF, or any answer other than `y`/`yes` chooses reuse.
@@ -410,10 +610,13 @@ pub fn prompt_for_replacement(_name: &str) -> Result<ExistingWorkspacePolicy, Ba
 }
 
 /// Construct a backend by kind.
-pub fn create_backend(kind: BackendKind) -> Box<dyn Backend> {
+///
+/// The optional socket selector is only used by the zmux backend.
+pub fn create_backend(kind: BackendKind, socket: Option<&str>) -> Box<dyn Backend> {
   match kind {
     BackendKind::Tmux => Box::new(crate::tmux::TmuxBackend::new()),
     BackendKind::Herdr => Box::new(crate::herdr::HerdrBackend::new()),
+    BackendKind::Zmux => Box::new(crate::zmux::ZmuxBackend::new(socket)),
   }
 }
 
@@ -428,9 +631,7 @@ pub struct FakeBackend {
 
 #[cfg(test)]
 impl Default for FakeBackend {
-  fn default() -> Self {
-    Self::new()
-  }
+  fn default() -> Self { Self::new() }
 }
 
 #[cfg(test)]
@@ -454,9 +655,7 @@ impl FakeBackend {
 
 #[cfg(test)]
 impl Backend for FakeBackend {
-  fn capabilities(&self) -> BackendCapabilities {
-    self.caps
-  }
+  fn capabilities(&self) -> BackendCapabilities { self.caps }
 
   fn ensure_workspace(
     &mut self,
@@ -490,9 +689,15 @@ impl Backend for FakeBackend {
 
 #[cfg(test)]
 mod tests {
-  use super::*;
-  use crate::config::schema::{ConfigSchema, PaneSchema, SessionSchema, WindowSchema};
   use std::collections::BTreeMap;
+
+  use super::*;
+  use crate::config::schema::{
+    ConfigSchema,
+    PaneSchema,
+    SessionSchema,
+    WindowSchema,
+  };
 
   fn sample_config() -> ConfigSchema {
     ConfigSchema {
@@ -503,6 +708,7 @@ mod tests {
         environment: None,
       },
       backend: None,
+      if_exists: None,
       before_script: None,
       windows: vec![
         WindowSchema {
@@ -514,6 +720,7 @@ mod tests {
           command_before: None,
           environment: None,
           panes: Some(vec![PaneSchema {
+            name: None,
             command: Some(vec!["nvim".into()]),
             is_vertical_split: None,
             starting_dir: None,
@@ -553,6 +760,7 @@ mod tests {
     let mut config = sample_config();
     config.backend = Some("herdr".into());
     config.windows[0].panes = Some(vec![PaneSchema {
+      name: None,
       command: Some(vec!["cargo test".into()]),
       is_vertical_split: None,
       starting_dir: Some("/tmp/proj/tests".into()),
@@ -585,6 +793,27 @@ mod tests {
     let herdr_caps = crate::herdr::HerdrBackend::new().capabilities();
     assert!(plan.validate_against(&tmux_caps).is_err());
     assert!(plan.validate_against(&herdr_caps).is_ok());
+  }
+
+  #[test]
+  fn rejects_named_panes_for_tmux_and_herdr_but_accepts_them_for_zmux() {
+    let mut plan = WorkspacePlan::from_config(&sample_config());
+    plan.windows[0].panes[0].name = Some("editor".into());
+    assert!(
+      plan
+        .validate_against(&crate::tmux::TmuxBackend::new().capabilities())
+        .is_err()
+    );
+    assert!(
+      plan
+        .validate_against(&crate::herdr::HerdrBackend::new().capabilities())
+        .is_err()
+    );
+    assert!(
+      crate::zmux::ZmuxBackend::new(None)
+        .capabilities()
+        .pane_names
+    );
   }
 
   #[test]
@@ -626,8 +855,9 @@ mod tests {
       completions: None,
       print_schema: false,
       backend: selector.map(str::to_string),
-      if_exists: ExistingWorkspacePolicy::Reuse,
+      if_exists: None,
       path: None,
+      socket: None,
     }
   }
 
@@ -681,5 +911,126 @@ mod tests {
   fn invalid_cli_selector_is_an_error() {
     let args = backend_args(Some("invalid"));
     assert!(resolve_backend_with_env(&args, &sample_config(), None).is_err());
+  }
+
+  #[test]
+  fn parses_zmux_selector() {
+    assert_eq!(BackendKind::parse("ZMUX").unwrap(), BackendKind::Zmux);
+  }
+
+  fn policy_args(policy: Option<ExistingWorkspacePolicy>) -> crate::Args {
+    let mut args = backend_args(None);
+    args.if_exists = policy;
+    args
+  }
+
+  #[test]
+  fn existence_policy_parse_accepts_config_selectors() {
+    assert_eq!(ExistingWorkspacePolicy::parse(" REUSE ").unwrap(), ExistingWorkspacePolicy::Reuse);
+    assert!(ExistingWorkspacePolicy::parse("reconcile").is_err());
+  }
+
+  #[test]
+  fn existence_policy_resolution_precedence() {
+    let config = ConfigSchema {
+      if_exists: Some("fail".into()),
+      ..sample_config()
+    };
+
+    assert_eq!(
+      resolve_existing_workspace_policy_with_env(
+        &policy_args(Some(ExistingWorkspacePolicy::Replace)),
+        &config,
+        Some("reuse")
+      ),
+      ExistingWorkspacePolicy::Replace
+    );
+    assert_eq!(
+      resolve_existing_workspace_policy_with_env(&policy_args(None), &config, Some("REPLACE")),
+      ExistingWorkspacePolicy::Replace
+    );
+    assert_eq!(
+      resolve_existing_workspace_policy_with_env(&policy_args(None), &config, None),
+      ExistingWorkspacePolicy::Fail
+    );
+  }
+
+  #[test]
+  fn invalid_existence_policy_env_falls_back_to_config() {
+    let config = ConfigSchema {
+      if_exists: Some("fail".into()),
+      ..sample_config()
+    };
+    assert_eq!(
+      resolve_existing_workspace_policy_with_env(&policy_args(None), &config, Some("bogus")),
+      ExistingWorkspacePolicy::Fail
+    );
+  }
+
+  #[test]
+  fn existence_policy_defaults_to_prompt() {
+    assert_eq!(
+      resolve_existing_workspace_policy_with_env(&policy_args(None), &sample_config(), None),
+      ExistingWorkspacePolicy::Prompt
+    );
+  }
+
+  #[test]
+  fn unsupported_details_include_config_paths() {
+    let mut plan = WorkspacePlan::from_config(&sample_config());
+    plan.windows[1].layout = Some("tiled".into());
+    plan.windows[1].starting_dir = Some("~/.config".into());
+    plan.windows[0].panes[0].starting_dir = Some("~/src".into());
+    let caps = crate::zmux::ZmuxBackend::new(None).capabilities();
+    let details = unsupported_details(&plan, &caps);
+    assert!(
+      !details
+        .iter()
+        .any(|detail| detail.contains("windows[1] (\"term\").starting_dir"))
+    );
+    assert!(
+      details
+        .iter()
+        .any(|detail| detail.contains("windows[0] (\"editor\").panes[0].starting_dir"))
+    );
+    assert!(
+      details
+        .iter()
+        .any(|detail| detail.contains("windows[1] (\"term\").layout = \"tiled\""))
+    );
+  }
+
+  #[test]
+  fn implicit_split_direction_is_not_reported_as_unsupported() {
+    let mut config = sample_config();
+    let first_pane = config.windows[0].panes.as_ref().unwrap()[0].clone();
+    let mut implicit_pane = first_pane.clone();
+    implicit_pane.is_vertical_split = None;
+    config.windows[0].panes = Some(vec![first_pane, implicit_pane]);
+    let plan = WorkspacePlan::from_config(&config);
+    let caps = crate::zmux::ZmuxBackend::new(None).capabilities();
+    assert!(
+      !unsupported_details(&plan, &caps)
+        .iter()
+        .any(|detail| detail.contains("is_vertical_split"))
+    );
+
+    let mut explicit = plan;
+    explicit.windows[0].panes[1].split = Some(SplitDirection::Vertical);
+    assert!(
+      unsupported_details(&explicit, &caps)
+        .iter()
+        .any(|detail| detail.contains("is_vertical_split = true"))
+    );
+  }
+
+  #[test]
+  fn unsupported_error_identifies_the_field() {
+    let mut plan = WorkspacePlan::from_config(&sample_config());
+    plan.windows[0].panes[0].name = Some("editor".into());
+    let error = plan
+      .validate_against(&crate::tmux::TmuxBackend::new().capabilities())
+      .unwrap_err();
+    assert!(error.to_string().contains("windows[0] (\"editor\")"));
   }
 }

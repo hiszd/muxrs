@@ -67,9 +67,7 @@ pub fn resolve_path(path: &str) -> String {
 ///
 /// # Returns
 /// true if the file exists, false otherwise.
-pub fn exists_file(path: &str) -> bool {
-  matches!(std::fs::exists(path), Ok(true))
-}
+pub fn exists_file(path: &str) -> bool { matches!(std::fs::exists(path), Ok(true)) }
 
 /// Reads the entire contents of a file as a String.
 ///
@@ -78,9 +76,7 @@ pub fn exists_file(path: &str) -> bool {
 ///
 /// # Returns
 /// The file contents as a String, or an io::Error.
-pub fn read_file(path: &str) -> Result<String, std::io::Error> {
-  std::fs::read_to_string(path)
-}
+pub fn read_file(path: &str) -> Result<String, std::io::Error> { std::fs::read_to_string(path) }
 
 /// Injects the `$schema` field into a config JSON value.
 ///

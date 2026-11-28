@@ -4,8 +4,8 @@ A fast terminal workspace manager written in Rust, inspired by tmuxinator.
 
 muxrs quickly launches and configures complex, reproducible development environments.
 It reads `muxrs.json` from the git root or XDG config directory and creates a
-workspace through tmux or Herdr with custom windows/tabs, panes, directories,
-and startup commands.
+workspace through tmux, Herdr, or zmux with custom windows/tabs, panes,
+directories, and startup commands.
 
 ---
 
@@ -16,7 +16,7 @@ and startup commands.
 - **Multiple windows & panes**: Configure complex layouts with startup commands
 - **Variable extrapolation**: Use dynamic variables like `%current_directory%` in configs
 - **Automatic fallback**: Falls back to `~/.config/muxrs/muxrs.json` when no config found
-- **Multiple backends**: Supports tmux and Herdr with a shared workspace configuration
+- **Multiple backends**: Supports tmux, Herdr, and zmux with a shared workspace configuration
 - **Safe workspace prompts**: Prompts before replacing an existing workspace and avoids rerunning startup commands by default
 - **Self-configuring**: Creates default config automatically if none exists
 - **Verify mode**: Validate config without creating a session
@@ -48,8 +48,9 @@ Based on the available command-line arguments:
  | `--debug` | `-d` | Enable debug logging (shows INFO-level messages) |
  | `--no-fallback` | `-f` | Disable falling back to the default config in XDG_CONFIG_HOME |
  | `--no-attach` | `-a` | Don't attach to the workspace after it is created |
- | `--if-exists <POLICY>` | | What to do when the configured workspace exists: `prompt` (default), `reuse`, `fail`, or Herdr-only `replace`; `reconcile` is reserved for future support |
- | `--backend <BACKEND>` | | Select the backend: `tmux` (default) or `herdr` |
+ | `--if-exists <POLICY>` | | What to do when the configured workspace exists: `reuse`, `fail`, `replace`, or `prompt`; the default is resolved from `MUXRS_IF_EXISTS`, local config, global config, then `prompt`. `reconcile` is reserved for future support |
+ | `--backend <BACKEND>` | | Select the backend: `tmux` (default), `herdr`, or `zmux` |
+ | `--socket <NAME>` | | Select the zmux Server instance; overrides `MUXRS_ZMUX_SOCKET` |
  | `--verify` | `-v` | Check the config file for validity instead of creating the session |
  | `--populate` | `-p` | Populate the config file with default values |
  | `--completions <SHELL>` | (long only) | Generate shell completions and exit (bash, zsh, fish) |
@@ -81,38 +82,63 @@ muxrs --if-exists fail
 # Use Herdr without launching its client
 muxrs --backend herdr --no-attach
 
+# Use a dedicated zmux Server instance
+muxrs --backend zmux --socket project --no-attach
+
 # Generate shell completions
 muxrs --completions bash  # bash
 muxrs --completions zsh   # zsh
 muxrs --completions fish  # fish
 ```
 
-By default muxrs prompts when a workspace with the configured name already
-exists. Press Enter or answer no to reuse it; answer yes to replace it when the
-selected backend supports replacement. Use `--no-attach` to leave the workspace
-detached; this does not change the existence policy.
+The existence policy precedence is:
+
+```text
+--if-exists > MUXRS_IF_EXISTS > local muxrs.json > global.jsonc > prompt
+```
+
+Invalid environment or config values warn and fall back to the next source.
+When no source specifies a policy, muxrs prompts if a workspace with the
+configured name already exists. Press Enter or answer no to reuse it; answer
+yes to replace it when the selected backend supports replacement. Use
+`--no-attach` to leave the workspace detached; this does not change the
+existence policy.
 
 ### Backends
 
-muxrs uses tmux by default. Select Herdr explicitly with `--backend herdr`, set
-`MUXRS_BACKEND=herdr`, or set `"backend": "herdr"` in either the global or local
-configuration. The local configuration overrides the global configuration. The
-precedence is:
+muxrs uses tmux by default. Select Herdr or zmux explicitly with `--backend
+herdr` or `--backend zmux`, set `MUXRS_BACKEND`, or set `backend` in either the
+global or local configuration. The local configuration overrides the global
+configuration. The precedence is:
 
 ```text
 --backend > MUXRS_BACKEND > merged config.backend (local over global) > tmux
 ```
 
-Backend names are case-insensitive. Herdr must be installed and available in
-`PATH` when the Herdr backend is selected. muxrs maps a session to a Herdr
-workspace, a window to a Herdr tab, and a pane to a Herdr pane.
+Backend names are case-insensitive. The selected backend executable must be
+installed and available in `PATH`. muxrs maps a session to a Herdr workspace, a
+window to a Herdr tab, and a pane to a Herdr pane. For zmux it maps a session to
+a Session, a window to a Workspace, and a pane to a Tab; a zmux Tab owns the
+PTY that a tmux pane would own.
 
 `--no-attach` is independent of `--if-exists`: it creates or reuses the
-workspace without launching the backend client. The supported policies are `prompt` (default), `reuse`, and `fail` for all
-backends, plus Herdr-only `replace`. `prompt` asks whether to replace an
-existing workspace, with reuse as the default answer. `reconcile` remains
-reserved for future support. Herdr replacement closes the existing workspace and recreates it, so it
-can terminate running pane processes.
+workspace without launching the backend client. The supported policies are
+`prompt`, `reuse`, and `fail` for all backends, plus `replace` for Herdr and
+zmux. `prompt` asks whether to replace an existing workspace, with reuse as the
+default answer. `reconcile` remains reserved for future support and is not a
+valid config or environment value. Herdr replacement closes the existing
+workspace and recreates it; zmux replacement removes the Session and recreates
+it. Either can terminate running pane processes. tmux cannot replace an
+existing session; selecting `replace` with tmux warns early and still errors if
+the session exists.
+
+For zmux, `--socket NAME` (or `MUXRS_ZMUX_SOCKET`) selects an independent Server
+instance. The same instance is used for creation and attachment. Window
+working directories are applied to zmux Workspaces. Features zmux cannot
+represent — layouts, explicit pane split direction, per-pane working
+directories, window/pane environment overrides, and explicit window indices —
+are logged and printed to the terminal, then skipped. Named panes are supported
+only by zmux and are rejected by tmux and Herdr.
 
 Herdr workspace labels are not guaranteed to be unique. If multiple workspaces
 match the configured name, muxrs reports an ambiguity instead of selecting one
@@ -156,29 +182,30 @@ cp config/global.jsonc config/global.schema.json ~/.config/muxrs/
 
 The config contains a relative `"$schema": "./global.schema.json"` reference,
 so JSON language servers can find the schema beside the config file. Then edit
-`~/.config/muxrs/global.jsonc` and choose either `"tmux"` or `"herdr"` for
-`backend`. The file is intentionally small and currently contains only
-cascading user-level settings.
-Currently, that is the default `backend`. Session names, starting directories,
-windows, panes, commands, layouts, and environment variables remain local to a
-project. The standard fallback workspace at
-`~/.config/muxrs/muxrs.json` remains unchanged and is still used when no local
-project config is found.
+`~/.config/muxrs/global.jsonc` and choose `"tmux"`, `"herdr"`, or `"zmux"` for
+`backend` and `if_exists`. The file is intentionally small and contains only
+cascading user-level settings: the default `backend` and the default existence
+policy. Session names, starting directories, windows, panes, commands, layouts,
+and environment variables remain local to a project. The standard fallback
+workspace at `~/.config/muxrs/muxrs.json` remains unchanged and is still used
+when no local project config is found.
 
 For example, to make Herdr the global default, edit the populated file to:
 
 ```jsonc
 {
-  "backend": "herdr"
+  "backend": "herdr",
+  "if_exists": "fail"
 }
 ```
 
-A project can opt back into tmux with its local `muxrs.json`; the local value
-always wins over the global default:
+A project can opt back into tmux and reuse existing workspaces with its local
+`muxrs.json`; local values always win over global defaults:
 
 ```json
 {
-  "backend": "tmux"
+  "backend": "tmux",
+  "if_exists": "reuse"
 }
 ```
 
@@ -186,6 +213,7 @@ always wins over the global default:
 
 ```json
 {
+  "if_exists": "reuse",
   "session": {
     "name": "session_name",
     "starting_dir": "/optional/starting/directory"
@@ -217,7 +245,8 @@ always wins over the global default:
 
 **ConfigSchema:**
 
-- `backend` (optional): Backend selector (`tmux` or `herdr`). Backend selection precedence is `--backend` > `MUXRS_BACKEND` > config > `tmux`. Selector names are case-insensitive. Invalid CLI selectors fail; invalid environment selectors are ignored; invalid config selectors warn and fall back to `tmux`. In `--verify` mode, every invalid selector produces a warning but verification still succeeds.
+- `backend` (optional): Backend selector (`tmux`, `herdr`, or `zmux`). Backend selection precedence is `--backend` > `MUXRS_BACKEND` > config > `tmux`. Selector names are case-insensitive. Invalid CLI selectors fail; invalid environment selectors are ignored; invalid config selectors warn and fall back to `tmux`. In `--verify` mode, every invalid selector produces a warning but verification still succeeds.
+- `if_exists` (optional): Default action when the configured workspace already exists (`reuse`, `fail`, `replace`, or `prompt`). Precedence is `--if-exists` > `MUXRS_IF_EXISTS` > local config > global config > `prompt`. Invalid environment or config values warn and fall back to the next source. `--verify` resolves and validates the effective policy without creating a workspace.
 
 **WindowSchema:**
 
@@ -230,6 +259,7 @@ always wins over the global default:
 
 **PaneSchema:**
 
+- `name` (optional): Pane name. zmux uses it as the Tab name; tmux and Herdr reject named panes
 - `command` (optional): Array of commands to execute sequentially in the pane (e.g., `["nvim"]` or `["npm install", "npm run dev"]`)
 - `is_vertical_split` (optional): If true, split vertically; otherwise horizontal
 - `starting_dir` (optional): Working directory for this pane
@@ -501,6 +531,35 @@ than silently ignored.
 
 ---
 
+## zmux-specific pane configuration
+
+zmux uses Tab names for panes and sends startup commands with `cmd.tab.send`:
+
+```json
+{
+  "backend": "zmux",
+  "session": {
+    "name": "my-project",
+    "starting_dir": "/home/user/projects/my-project"
+  },
+  "windows": [{
+    "name": "editor",
+    "panes": [
+      { "name": "main", "command": ["nvim"] },
+      { "name": "tests", "command": ["cargo test"] }
+    ]
+  }]
+}
+```
+
+Only panes with `name` receive a custom Tab name; unnamed Tabs let zmux show
+the foreground process name or index. Window `starting_dir` is applied to the
+zmux Workspace. Layouts, explicit pane split direction, per-pane working
+directories, and window/pane environment overrides are reported on
+stdout/stderr and skipped.
+
+---
+
 ## Comparison with tmuxinator
 
 muxrs is similar to tmuxinator but with several advantages:
@@ -554,10 +613,12 @@ source completions/muxrs.fish
 - Rust (for building)
 - tmux (required only when using the tmux backend; default)
 - Herdr (required only when using the Herdr backend, and must be accessible in `PATH`)
+- zmux (required only when using the zmux backend, and must be accessible in `PATH`)
 - Git (optional, only if using git mode)
 
 For Herdr installation and CLI details, see the [Herdr installation
-and CLI documentation](https://herdr.dev/docs/).
+and CLI documentation](https://herdr.dev/docs/). For zmux, see the
+[zmux documentation](https://github.com/hiszd/zmux).
 
 ---
 

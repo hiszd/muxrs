@@ -248,6 +248,57 @@ JSON schema plus shell completions were regenerated. Verification: `cargo fmt`,
 `cargo clippy --all-targets --all-features`, and `cargo test --all-targets`
 (63 tests) pass.
 
+---
+
+### 14. ✅ Add zmux Backend
+
+Added a third backend that drives zmux through its CLI without changing zmux.
+
+**Changes made:**
+- ✅ `src/zmux.rs` - `ZmuxBackend` implementing `Backend`; `zmux run --string` scripts with prefixed stdout ids; session/workspace/tab creation; `cmd.tab.send` command delivery with bounded chunks; focus, replace via `cmd.session.remove`, and attach via `zmux attach`
+- ✅ `src/backend.rs` - `BackendKind::Zmux`, `--socket`/`MUXRS_ZMUX_SOCKET` support through backend construction, `pane_names`/`pane_splits`/`scoped_environment_variables` capabilities, fatal named-pane validation for tmux/Herdr, and warning-only mismatch reporting for zmux
+- ✅ `src/main.rs` - registered `zmux`, added `--socket`, and routed unsupported-feature warnings only to the zmux backend
+- ✅ `src/config/schema.rs` / `src/config/postprocess.rs` - optional pane `name` field with variable processing and ':' sanitization
+- ✅ `src/tmux.rs` / `src/herdr.rs` - capability declarations for the new flags
+- ✅ `src/bin/zmux_validate.rs` - live validator using a dedicated zmux socket, marker files, and reuse/fail/replace checks
+- ✅ `README.md`, global config examples/schema, shell completions, and `muxrs-schema.json` - documentation and generated artifacts updated
+
+Mapping: muxrs session -> zmux Session, window -> Workspace, pane -> Tab. A
+zmux Tab owns the PTY that a tmux pane would own. Window cwd becomes the
+Workspace directory; only explicit `pane.name` becomes a Tab name. Layouts,
+explicit split direction, per-pane cwd, and window/pane env overrides are
+logged to stderr and skipped. Named panes are supported only by zmux and are
+rejected by tmux and Herdr.
+
+Verification: `cargo fmt`, `cargo clippy --all-targets --all-features`, and
+`cargo test --all-targets` pass.
+
+### 15. ✅ Add Configurable Existing-Workspace Policy
+
+Added a root-level `if_exists` setting to both local `muxrs.json` and global
+`global.jsonc`, plus `MUXRS_IF_EXISTS`, so users can choose the default action
+when the configured workspace already exists.
+
+**Changes made:**
+- ✅ `src/config/schema.rs` - added `if_exists` to `ConfigSchema` and
+  `GlobalConfigSchema`, with JSON Schema enum support for valid values
+- ✅ `src/backend.rs` - added shared policy parsing, resolution (`--if-exists` >
+  `MUXRS_IF_EXISTS` > local config > global config > `prompt`), and early tmux
+  `replace` warning
+- ✅ `src/main.rs` - made `--if-exists` absence-aware, resolved the effective
+  policy before backend work, and used it for normal and `--verify` runs
+- ✅ `src/config.rs` / `src/config/postprocess.rs` - merged local/global policy
+  values with warn-and-skip invalid values, and preserved the field through
+  extrapolation
+- ✅ `config/global.jsonc`, `config/global.schema.json`, `muxrs-schema.json`,
+  completions, README, and AGENTS.md - documentation and generated artifacts
+
+Semantics: valid values are `reuse`, `fail`, `replace`, and `prompt`; `reconcile`
+remains reserved and is not accepted from config or environment. Invalid config
+and environment values warn and fall back to the next source. tmux `replace`
+warns early but still errors if the session exists; Herdr and zmux retain their
+existing replacement behavior.
+
 ## Future Tasks (Not Immediately Implemented)
 
 ### Simplifying Config Resolution

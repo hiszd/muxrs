@@ -11,11 +11,15 @@
 //! 4. Execute startup commands in each pane
 //! 5. Optionally attach to the created session
 
-use clap::{CommandFactory, Parser};
+use clap::{
+  CommandFactory,
+  Parser,
+};
 pub mod backend;
 pub mod config;
 pub mod herdr;
 pub mod tmux;
+pub mod zmux;
 
 use config::utils::resolve_path;
 
@@ -83,20 +87,28 @@ pub struct Args {
   #[arg(short, long)]
   pub populate: bool,
 
-  /// Backend to use: "tmux" (default) or "herdr".
+  /// Backend to use: "tmux" (default), "herdr", or "zmux".
   ///
   /// Selection priority: this flag > `MUXRS_BACKEND` env var > config `backend`
   /// field > default (tmux).
   #[arg(long)]
   pub backend: Option<String>,
 
+  /// zmux Server instance to use.
+  ///
+  /// Overrides `MUXRS_ZMUX_SOCKET`. This value is passed to every zmux command.
+  #[arg(long)]
+  pub socket: Option<String>,
+
   /// What to do when a workspace with the configured name already exists.
   ///
-  /// The default is to prompt before replacing an existing workspace. An empty
+  /// An explicit value overrides `MUXRS_IF_EXISTS`, local config, and global
+  /// config. Without a value, muxrs resolves that chain and finally defaults
+  /// to prompting before replacing an existing workspace. An empty prompt
   /// response reuses it. This option is independent from `--no-attach`, which
   /// only controls whether the client is attached.
-  #[arg(long, value_enum, default_value = "prompt")]
-  pub if_exists: backend::ExistingWorkspacePolicy,
+  #[arg(long, value_enum)]
+  pub if_exists: Option<backend::ExistingWorkspacePolicy>,
 
   /// Generate shell completions and exit.
   ///
@@ -164,11 +176,15 @@ fn main() {
     match config::get_config(args.clone()) {
       Ok(config) => {
         backend::warn_invalid_backend_selectors(&args, &config);
+        let policy = backend::resolve_existing_workspace_policy(&args, &config);
+        if let Ok(kind) = backend::resolve_backend(&args, &config) {
+          backend::warn_if_existing_workspace_policy_unsupported(kind, policy);
+        }
         println!("Config is valid");
         return;
       }
       Err(e) => {
-        println!("Invalid config: {:?}", e.to_string());
+        println!("Invalid config: {e}");
         return;
       }
     };
@@ -199,7 +215,7 @@ fn main() {
   let config = match config::get_config(args.clone()) {
     Ok(c) => c,
     Err(e) => {
-      tracing::error!("{:?}", e.to_string());
+      tracing::error!("{e}");
       return;
     }
   };
@@ -209,21 +225,32 @@ fn main() {
   let kind = match backend::resolve_backend(&args, &config) {
     Ok(k) => k,
     Err(e) => {
-      tracing::error!("{:?}", e.to_string());
+      tracing::error!("{e}");
       std::process::exit(1);
     }
   };
 
-  let mut b = backend::create_backend(kind);
-  if let Err(e) = plan.validate_against(&b.capabilities()) {
-    tracing::error!("unsupported configuration for backend '{kind:?}': {e}");
+  let policy = backend::resolve_existing_workspace_policy(&args, &config);
+  backend::warn_if_existing_workspace_policy_unsupported(kind, policy);
+
+  let socket = crate::zmux::socket(&args);
+  let mut b = backend::create_backend(kind, socket.as_deref());
+  let capabilities = b.capabilities();
+  if kind == backend::BackendKind::Zmux {
+    backend::warn_unsupported(&plan, &capabilities, "zmux");
+  } else if let Err(e) = plan.validate_against(&capabilities) {
+    let message = format!(
+      "unsupported configuration for backend '{}': {e}",
+      format!("{kind:?}").to_lowercase()
+    );
+    tracing::error!("{message}");
     std::process::exit(1);
   }
 
-  let outcome = match b.ensure_workspace(&plan, args.if_exists) {
+  let outcome = match b.ensure_workspace(&plan, policy) {
     Ok(o) => o,
     Err(e) => {
-      tracing::error!("{:?}", e.to_string());
+      tracing::error!("{e}");
       std::process::exit(1);
     }
   };
@@ -232,7 +259,7 @@ fn main() {
   if !args.no_attach {
     println!("Attaching to workspace: {}", plan.name);
     if let Err(e) = b.attach(&handle) {
-      tracing::error!("{:?}", e.to_string());
+      tracing::error!("{e}");
       std::process::exit(1);
     }
   } else if matches!(outcome, backend::ApplyOutcome::Reused(_)) {
@@ -242,13 +269,18 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-  use crate::config::schema::{ConfigSchema, PaneSchema, WindowSchema};
   use clap::Parser;
 
+  use crate::config::schema::{
+    ConfigSchema,
+    PaneSchema,
+    WindowSchema,
+  };
+
   #[test]
-  fn default_existing_policy_prompts() {
+  fn default_if_exists_is_unset() {
     let args = crate::Args::parse_from(["muxrs"]);
-    assert_eq!(args.if_exists, crate::backend::ExistingWorkspacePolicy::Prompt);
+    assert_eq!(args.if_exists, None);
   }
 
   #[test]
@@ -269,6 +301,7 @@ mod tests {
         command_before: None,
         environment: None,
         panes: Some(vec![PaneSchema {
+          name: None,
           command: Some(vec!["nvim".to_string()]),
           is_vertical_split: None,
           starting_dir: None,

@@ -3,15 +3,34 @@
 //! This binary exercises muxrs against a dedicated named Herdr session. It
 //! never uses or stops the user's default Herdr session.
 
-use clap::Parser;
-use serde_json::{Value, json};
 use std::{
-  collections::{HashMap, HashSet},
-  fs, io,
-  path::{Path, PathBuf},
-  process::{Command, ExitStatus},
+  collections::{
+    HashMap,
+    HashSet,
+  },
+  fs,
+  io,
+  path::{
+    Path,
+    PathBuf,
+  },
+  process::{
+    Command,
+    ExitStatus,
+  },
   thread,
-  time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+  time::{
+    Duration,
+    Instant,
+    SystemTime,
+    UNIX_EPOCH,
+  },
+};
+
+use clap::Parser;
+use serde_json::{
+  Value,
+  json,
 };
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
@@ -268,8 +287,11 @@ impl Validator {
       )));
     }
 
-    let markers = self
-      .wait_for_markers(&pane_ids, &["muxrs-herdr-root", "muxrs-herdr-down", "muxrs-herdr-tab"])?;
+    let markers = self.wait_for_markers(&pane_ids, &[
+      "muxrs-herdr-root",
+      "muxrs-herdr-down",
+      "muxrs-herdr-tab",
+    ])?;
     let root_pane = markers
       .get("muxrs-herdr-root")
       .cloned()
@@ -654,9 +676,7 @@ fn require_success(command: &str, result: &CommandResult) -> Result<(), BoxError
   )))
 }
 
-fn failure(message: impl Into<String>) -> BoxError {
-  Box::new(io::Error::other(message.into()))
-}
+fn failure(message: impl Into<String>) -> BoxError { Box::new(io::Error::other(message.into())) }
 
 fn collect_ids(value: &Value, field: &str) -> HashSet<String> {
   let mut ids = HashSet::new();

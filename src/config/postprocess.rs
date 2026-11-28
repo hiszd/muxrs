@@ -20,13 +20,23 @@
 //! The `extrapolate` function processes a `ConfigSchema` and replaces
 //! all variable references with their actual values based on the provided arguments.
 
-use std::collections::HashMap;
+use std::collections::{
+  BTreeMap,
+  HashMap,
+};
 
 use regex::Regex;
-use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use sha2::{
+  Digest,
+  Sha256,
+};
 
-use super::schema::{ConfigSchema, PaneSchema, SessionSchema, WindowSchema};
+use super::schema::{
+  ConfigSchema,
+  PaneSchema,
+  SessionSchema,
+  WindowSchema,
+};
 
 #[allow(dead_code)]
 #[derive(Clone, Debug)]
@@ -47,22 +57,22 @@ pub enum ExtrapolationError {
   UnknownError(String),
 }
 
-/// Sanitizes a name for use as a tmux session/window identifier.
+/// Sanitizes a name for use as a backend session/window/pane identifier.
 ///
-/// Tmux target format is `session:window.pane`, so special characters
-/// like `.` can cause parsing ambiguity. This function replaces
-/// problematic characters with `_`.
+/// Tmux target format is `session:window.pane` and zmux rejects `:` in names,
+/// so special characters like `.` and `:` can cause parsing ambiguity. This
+/// function replaces problematic characters with `_`.
 ///
 /// # Arguments
 /// * `name` - The raw name to sanitize
 ///
 /// # Returns
-/// A sanitized name safe for tmux targets.
+/// A sanitized name safe for backend targets.
 fn sanitize_name(name: &str) -> String {
   name
     .chars()
     .map(|c| match c {
-      '.' | '/' | '\\' | ' ' => '_', // Replace problematic chars with _
+      ':' | '.' | '/' | '\\' | ' ' => '_', // Replace problematic chars with _
       _ => c,
     })
     .collect()
@@ -189,6 +199,14 @@ pub fn extrapolate(
                       })
                       .transpose()?;
                     Ok(PaneSchema {
+                      name: p
+                        .name
+                        .as_ref()
+                        .map(|name| {
+                          process(name.clone(), args.clone())
+                            .map(|processed| sanitize_name(&processed))
+                        })
+                        .transpose()?,
                       command,
                       is_vertical_split: p.is_vertical_split,
                       starting_dir,
@@ -205,6 +223,7 @@ pub fn extrapolate(
         .collect::<Result<Vec<WindowSchema>, ExtrapolationError>>()?
     },
     backend: config.backend.clone(),
+    if_exists: config.if_exists.clone(),
   })
 }
 
@@ -323,8 +342,9 @@ fn get_replacement(s: String, args: crate::Args) -> Result<String, Extrapolation
 
 #[cfg(test)]
 mod tests {
-  use super::*;
   use std::collections::BTreeMap;
+
+  use super::*;
 
   fn args(path: &str) -> crate::Args {
     crate::Args {
@@ -336,10 +356,11 @@ mod tests {
       verify: false,
       populate: false,
       backend: None,
-      if_exists: crate::backend::ExistingWorkspacePolicy::Reuse,
+      if_exists: None,
       completions: None,
       print_schema: false,
       path: Some(path.to_string()),
+      socket: None,
     }
   }
 
@@ -359,6 +380,7 @@ mod tests {
   fn multiple_variables_are_extrapolated() {
     let config = ConfigSchema {
       before_script: None,
+      if_exists: None,
       session: SessionSchema {
         name: "%selected_directory_short%-%project_hash_short%".to_string(),
         starting_dir: Some("%selected_directory%".to_string()),
@@ -380,6 +402,7 @@ mod tests {
     env.insert("PROJECT_DIR".to_string(), "%selected_directory%".to_string());
     let config = ConfigSchema {
       before_script: None,
+      if_exists: None,
       session: SessionSchema {
         name: "project".to_string(),
         starting_dir: Some("/tmp".to_string()),
@@ -395,6 +418,7 @@ mod tests {
         command_before: None,
         environment: None,
         panes: Some(vec![PaneSchema {
+          name: None,
           command: Some(vec!["cd %selected_directory%".to_string()]),
           is_vertical_split: None,
           starting_dir: Some("%selected_directory%/tests".to_string()),

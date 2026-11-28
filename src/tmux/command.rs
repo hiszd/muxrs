@@ -16,7 +16,10 @@
 
 use std::{
   os::unix::process::CommandExt,
-  process::{Command, Output},
+  process::{
+    Command,
+    Output,
+  },
 };
 
 use crate::config::schema::SessionSchema;
