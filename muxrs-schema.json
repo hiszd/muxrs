@@ -12,6 +12,14 @@
       ],
       "default": null
     },
+    "before_script": {
+      "description": "Script to run before building the workspace (new workspaces only).\n\nRuns via `sh -c`. A non-zero exit aborts workspace creation. Supports\nvariable substitution (e.g. `%selected_directory%`).",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
     "if_exists": {
       "description": "Default action when a workspace with the configured name already exists.\n\nResolution precedence is `--if-exists`, `MUXRS_IF_EXISTS`, local config,\nglobal config, then `prompt`. Invalid values warn and fall back.",
       "type": [
@@ -26,14 +34,6 @@
         "prompt",
         null
       ]
-    },
-    "before_script": {
-      "description": "Script to run before building the workspace (new workspaces only).\n\nRuns via `sh -c`. A non-zero exit aborts workspace creation. Supports\nvariable substitution (e.g. `%selected_directory%`).",
-      "type": [
-        "string",
-        "null"
-      ],
-      "default": null
     },
     "session": {
       "description": "The session configuration (name and default starting directory).",
@@ -102,6 +102,14 @@
             "boolean",
             "null"
           ]
+        },
+        "name": {
+          "description": "Optional pane name.\n\nThe zmux backend uses this as the Tab name. tmux and Herdr reject named panes.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
         },
         "starting_dir": {
           "description": "Optional working directory for this pane (capability-gated).",
