@@ -11,13 +11,13 @@
 //! 4. Execute startup commands in each pane
 //! 5. Optionally attach to the created session
 
-use clap::Parser;
+use clap::{CommandFactory, Parser};
 pub mod backend;
 pub mod config;
 pub mod herdr;
 pub mod tmux;
 
-use config::utils::resolve_absolute_path;
+use config::utils::resolve_path;
 
 pub const ABOUT: &str = r#"
 muxrs quickly launches and configures complex, reproducible tmux development environments.
@@ -98,6 +98,18 @@ pub struct Args {
   #[arg(long, value_enum, default_value = "prompt")]
   pub if_exists: backend::ExistingWorkspacePolicy,
 
+  /// Generate shell completions and exit.
+  ///
+  /// Supported shells: bash, zsh, fish.
+  /// Prints the completion script to stdout for easy sourcing:
+  /// `source <(muxrs --completions bash)`
+  #[arg(long)]
+  pub completions: Option<String>,
+
+  /// Print the JSON Schema for muxrs.json and exit. (hidden — use `muxrs --print-schema > muxrs-schema.json`)
+  #[arg(long, hide = true)]
+  pub print_schema: bool,
+
   /// Working directory path.
   ///
   /// Specifies the directory to use for config file resolution.
@@ -111,10 +123,32 @@ fn main() {
   let args = {
     let mut a = Args::parse();
     if a.path.is_some() {
-      a.path = resolve_absolute_path(a.path.as_ref().unwrap().as_str()).into();
+      a.path = resolve_path(a.path.as_ref().unwrap().as_str()).into();
     }
     a
   };
+
+  if let Some(shell) = &args.completions {
+    let mut cmd = Args::command();
+    let shell_var = match shell.as_str() {
+      "bash" => clap_complete::Shell::Bash,
+      "zsh" => clap_complete::Shell::Zsh,
+      "fish" => clap_complete::Shell::Fish,
+      _ => {
+        eprintln!("Unknown shell: {}. Supported: bash, zsh, fish", shell);
+        return;
+      }
+    };
+    clap_complete::generate(shell_var, &mut cmd, "muxrs", &mut std::io::stdout());
+    return;
+  }
+
+  if args.print_schema {
+    let schema = schemars::schema_for!(config::schema::ConfigSchema);
+    let json = serde_json::to_string_pretty(&schema).unwrap();
+    println!("{}", json);
+    return;
+  }
 
   if args.debug {
     tracing_subscriber::fmt()
@@ -147,8 +181,9 @@ fn main() {
       return;
     }
     let config = config::schema::ConfigSchema::default();
-    let json = serde_json::to_string_pretty(&config).unwrap();
-    match config::utils::write_file(&args.config.unwrap(), json) {
+    let json = config::utils::inject_schema(serde_json::to_value(&config).unwrap());
+    let json_str = serde_json::to_string_pretty(&json).unwrap();
+    match config::utils::write_file(&args.config.unwrap(), json_str) {
       Ok(_) => {
         println!("Config file populated");
         return;
@@ -222,17 +257,24 @@ mod tests {
       crate::config::schema::SessionSchema {
         name: "nvim".to_string(),
         starting_dir: Some("/etc/nothing".to_string()),
+        command_before: None,
+        environment: None,
       },
       vec![WindowSchema {
         name: "nvim".to_string(),
         starting_dir: Some("/etc/nothing".to_string()),
-        set_active: None,
+        focus: None,
         index: None,
+        layout: None,
+        command_before: None,
+        environment: None,
         panes: Some(vec![PaneSchema {
-          command: Some("nvim".to_string()),
+          command: Some(vec!["nvim".to_string()]),
           is_vertical_split: None,
           starting_dir: None,
           env: None,
+          focus: None,
+          environment: None,
         }]),
       }],
     );

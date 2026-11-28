@@ -21,6 +21,7 @@ and startup commands.
 - **Self-configuring**: Creates default config automatically if none exists
 - **Verify mode**: Validate config without creating a session
 - **Populate mode**: Generate default config file from command line
+- **Shell completions**: Tab-completion for bash, zsh, and fish
 
 ---
 
@@ -51,6 +52,7 @@ Based on the available command-line arguments:
  | `--backend <BACKEND>` | | Select the backend: `tmux` (default) or `herdr` |
  | `--verify` | `-v` | Check the config file for validity instead of creating the session |
  | `--populate` | `-p` | Populate the config file with default values |
+ | `--completions <SHELL>` | (long only) | Generate shell completions and exit (bash, zsh, fish) |
  | `PATH` | (positional) | The path to the working directory |
 
 **Note on `--no-git`:** By default, muxrs looks for the git repository root to locate the config file. Use `--no-git` to disable this behavior and use the specified path or current directory directly.
@@ -78,6 +80,11 @@ muxrs --if-exists fail
 
 # Use Herdr without launching its client
 muxrs --backend herdr --no-attach
+
+# Generate shell completions
+muxrs --completions bash  # bash
+muxrs --completions zsh   # zsh
+muxrs --completions fish  # fish
 ```
 
 By default muxrs prompts when a workspace with the configured name already
@@ -187,10 +194,10 @@ always wins over the global default:
     {
       "name": "window_name",
       "starting_dir": "/optional/window/directory",
-      "set_active": true,
+      "focus": true,
       "panes": [
         {
-          "command": "nvim",
+          "command": ["nvim"],
           "is_vertical_split": false
         }
       ]
@@ -205,6 +212,8 @@ always wins over the global default:
 
 - `name` (required): Name of the workspace/session
 - `starting_dir` (optional): Default starting directory for windows
+- `command_before` (optional): Command to run in every pane before its specific commands (e.g., `"nvm use 20"`). Windows can override/append with their own `command_before` field
+- `environment` (optional): Object of environment variables to set for all panes (e.g., `{ "NODE_ENV": "production" }`). Windows and panes can override these.
 
 **ConfigSchema:**
 
@@ -214,17 +223,21 @@ always wins over the global default:
 
 - `name` (required): Name of the window
 - `starting_dir` (optional): Starting directory for this window (overrides session default)
-- `set_active` (optional): If true, selects this window after session creation
+- `focus` (optional): If true, selects this window after session creation (also accepts legacy key `set_active`)
+- `command_before` (optional): Per-window command to run before each pane's commands (runs after session-level `command_before`)
+- `environment` (optional): Object of environment variables for this window's panes (overrides session-level vars with the same key)
 - `panes` (optional): Array of pane configurations
 
 **PaneSchema:**
 
-- `command` (optional): Command to execute in the pane
+- `command` (optional): Array of commands to execute sequentially in the pane (e.g., `["nvim"]` or `["npm install", "npm run dev"]`)
 - `is_vertical_split` (optional): If true, split vertically; otherwise horizontal
 - `starting_dir` (optional): Working directory for this pane
 - `env` (optional): Environment variables for the pane's launched process. Herdr
   supports this directly; tmux rejects pane environment configuration as
   unsupported.
+- `focus` (optional): If true, focuses this pane after all panes are created
+- `environment` (optional): Object of environment variables for this specific pane (overrides both session and window vars with the same key)
 
 ---
 
@@ -265,8 +278,8 @@ always wins over the global default:
       "name": "server",
       "starting_dir": "/home/user/project/server",
       "panes": [
-        { "command": "npm run dev" },
-        { "command": "git status", "is_vertical_split": true }
+        { "command": ["npm run dev"] },
+        { "command": ["git status"], "is_vertical_split": true }
       ]
     },
     {
@@ -291,12 +304,12 @@ always wins over the global default:
   "windows": [
     {
       "name": "editor",
-      "set_active": true,
+      "focus": true,
       "panes": [{ "command": "nvim" }]
     },
     {
       "name": "tests",
-      "panes": [{ "command": "npm test -- --watch" }]
+      "panes": [{ "command": ["npm test -- --watch"] }]
     },
     {
       "name": "terminal"
@@ -304,6 +317,64 @@ always wins over the global default:
   ]
 }
 ```
+
+### Environment Variables
+
+```json
+{
+  "session": {
+    "name": "my-app",
+    "starting_dir": "%selected_directory%",
+    "environment": {
+      "NODE_ENV": "development",
+      "DATABASE_URL": "postgres://localhost:5432/my_app"
+    }
+  },
+  "windows": [
+    {
+      "name": "server",
+      "environment": {
+        "NODE_ENV": "staging"
+      },
+      "panes": [
+        { "command": ["uv run ./manage.py runserver"] },
+        {
+          "command": ["psql $DATABASE_URL"],
+          "environment": {
+            "PGPASSWORD": "dev-pass"
+          }
+        }
+      ]
+    }
+  ]
+}
+```
+
+Environment variables cascade: session-level vars are set for all panes, window-level vars override session for that window's panes, and pane-level vars override both for that specific pane.
+
+### JSON Schema (IDE Autocompletion)
+
+A `muxrs-schema.json` file is included in the repository for IDE autocompletion and validation. When you generate a config via `--populate`, the `$schema` field is automatically included.
+
+**Manual — local reference:**
+```json
+{
+  "$schema": "./muxrs-schema.json",
+  "session": { ... }
+}
+```
+
+**Manual — remote URL (no local file needed):**
+```json
+{
+  "$schema": "https://raw.githubusercontent.com/hiszd/muxrs/main/muxrs-schema.json",
+  "session": { ... }
+}
+```
+
+Configs generated with `--populate` include the remote URL automatically.
+
+> **Note:** `serde` ignores unknown fields by default, so `$schema` is silently discarded during deserialization. Adding it won't cause errors.
 
 ---
 
@@ -321,25 +392,26 @@ When no config file is found and fallback is enabled, muxrs automatically create
     {
       "name": "nvim",
       "starting_dir": null,
-      "set_active": true,
+      "focus": true,
       "panes": [
         {
-          "command": "nvim",
-          "is_vertical_split": null
+          "command": ["nvim"],
+          "is_vertical_split": null,
+          "focus": null
         }
       ]
     },
     {
       "name": "terminal",
       "starting_dir": null,
-      "set_active": null,
+      "focus": null,
       "panes": null
     }
   ]
 }
 ```
 
-This creates a session named after your current directory with two windows: an nvim editor (set as active) and a terminal.
+This creates a session named after your current directory with two windows: an nvim editor (focused) and a terminal.
 
 ---
 
@@ -438,6 +510,42 @@ muxrs is similar to tmuxinator but with several advantages:
 - **Variable extrapolation**: Dynamic config values based on current/selected directory
 - **XDG compliance**: Follows XDG Base Directory specification for config storage
 - **No Ruby dependency**: Pure Rust binary, easier to distribute
+
+---
+
+## Shell Completions
+
+muxrs provides tab-completion for bash, zsh, and fish.
+
+### Dynamic generation (recommended)
+
+Add to your shell's config file to generate completions on the fly:
+
+```bash
+# bash (~/.bashrc)
+source <(muxrs --completions bash)
+
+# zsh (~/.zshrc)
+source <(muxrs --completions zsh)
+
+# fish (~/.config/fish/config.fish)
+muxrs --completions fish | source
+```
+
+### Pre-generated scripts
+
+Pre-generated completion scripts are also available in the `completions/` directory:
+
+```bash
+# bash
+source completions/muxrs.bash
+
+# zsh
+source completions/muxrs.zsh
+
+# fish
+source completions/muxrs.fish
+```
 
 ---
 

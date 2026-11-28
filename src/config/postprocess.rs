@@ -20,6 +20,8 @@
 //! The `extrapolate` function processes a `ConfigSchema` and replaces
 //! all variable references with their actual values based on the provided arguments.
 
+use std::collections::HashMap;
+
 use regex::Regex;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -66,6 +68,32 @@ fn sanitize_name(name: &str) -> String {
     .collect()
 }
 
+/// Processes environment variable mappings, running both keys and values through variable substitution.
+///
+/// # Arguments
+/// * `env_vars` - Optional HashMap of environment variables to process
+/// * `args` - Command-line arguments (used for path resolution)
+///
+/// # Returns
+/// An optional processed HashMap with all variables replaced, or an error.
+fn process_env_vars(
+  env_vars: Option<HashMap<String, String>>,
+  args: crate::Args,
+) -> Result<Option<HashMap<String, String>>, ExtrapolationError> {
+  match env_vars {
+    Some(map) => {
+      let mut processed = HashMap::new();
+      for (key, value) in map {
+        let processed_key = process(key, args.clone())?;
+        let processed_value = process(value, args.clone())?;
+        processed.insert(processed_key, processed_value);
+      }
+      Ok(Some(processed))
+    }
+    None => Ok(None),
+  }
+}
+
 /// Processes a configuration and replaces all variable references with actual values.
 ///
 /// # Arguments
@@ -79,16 +107,28 @@ pub fn extrapolate(
   args: crate::Args,
 ) -> Result<ConfigSchema, ExtrapolationError> {
   Ok(ConfigSchema {
+    before_script: config
+      .before_script
+      .clone()
+      .map(|s| process(s, args.clone()))
+      .transpose()?,
     session: SessionSchema {
-      name: process(config.session.name.clone(), args.clone())?,
+      name: sanitize_name(&process(config.session.name.clone(), args.clone())?),
       starting_dir: {
         config
           .session
           .starting_dir
           .clone()
-          .map(|s| process(s, args.clone()))
+          .map(|s| process(s, args.clone()).map(|p| super::utils::resolve_path(&p)))
           .transpose()?
       },
+      command_before: config
+        .session
+        .command_before
+        .clone()
+        .map(|s| process(s, args.clone()))
+        .transpose()?,
+      environment: process_env_vars(config.session.environment.clone(), args.clone())?,
     },
     windows: {
       config
@@ -96,49 +136,68 @@ pub fn extrapolate(
         .iter()
         .map(|w| {
           Ok(WindowSchema {
-            name: process(w.name.clone(), args.clone())?,
+            name: sanitize_name(&process(w.name.clone(), args.clone())?),
             starting_dir: {
               w.starting_dir
                 .as_ref()
-                .map(|s| process(s.to_string(), args.clone()))
+                .map(|s| {
+                  process(s.to_string(), args.clone()).map(|p| super::utils::resolve_path(&p))
+                })
                 .transpose()?
             },
-            set_active: w.set_active,
+            focus: w.focus,
             index: w.index,
+            layout: w.layout.clone(),
+            command_before: w
+              .command_before
+              .as_ref()
+              .map(|s| process(s.to_string(), args.clone()))
+              .transpose()?,
+            environment: process_env_vars(w.environment.clone(), args.clone())?,
             panes: w
               .panes
               .as_ref()
               .map(|panes| {
                 panes
                   .iter()
-                  .map(|pane| {
+                  .map(|p| {
+                    let command = p
+                      .command
+                      .as_ref()
+                      .map(|cmds| {
+                        cmds
+                          .iter()
+                          .map(|cmd| process(cmd.clone(), args.clone()))
+                          .collect::<Result<Vec<_>, _>>()
+                      })
+                      .transpose()?;
+                    let starting_dir = p
+                      .starting_dir
+                      .as_ref()
+                      .map(|s| process(s.clone(), args.clone()))
+                      .transpose()?;
+                    let env = p
+                      .env
+                      .as_ref()
+                      .map(|env| {
+                        env
+                          .iter()
+                          .map(|(key, value)| {
+                            Ok((key.clone(), process(value.clone(), args.clone())?))
+                          })
+                          .collect::<Result<BTreeMap<_, _>, ExtrapolationError>>()
+                      })
+                      .transpose()?;
                     Ok(PaneSchema {
-                      command: pane
-                        .command
-                        .clone()
-                        .map(|s| process(s, args.clone()))
-                        .transpose()?,
-                      is_vertical_split: pane.is_vertical_split,
-                      starting_dir: pane
-                        .starting_dir
-                        .clone()
-                        .map(|s| process(s, args.clone()))
-                        .transpose()?,
-                      env: pane
-                        .env
-                        .as_ref()
-                        .map(|env| {
-                          env
-                            .iter()
-                            .map(|(key, value)| {
-                              Ok((key.clone(), process(value.clone(), args.clone())?))
-                            })
-                            .collect::<Result<BTreeMap<_, _>, ExtrapolationError>>()
-                        })
-                        .transpose()?,
+                      command,
+                      is_vertical_split: p.is_vertical_split,
+                      starting_dir,
+                      env,
+                      focus: p.focus,
+                      environment: process_env_vars(p.environment.clone(), args.clone())?,
                     })
                   })
-                  .collect::<Result<Vec<PaneSchema>, ExtrapolationError>>()
+                  .collect::<Result<Vec<_>, _>>()
               })
               .transpose()?,
           })
@@ -232,12 +291,12 @@ fn get_replacement(s: String, args: crate::Args) -> Result<String, Extrapolation
         .to_string_lossy()
         .to_string();
       let v: Vec<&str> = cdir.split("/").collect();
-      Ok(sanitize_name(v.last().unwrap()))
+      Ok(v.last().unwrap().to_string())
     }
     "%selected_directory%" => match args.path {
       Some(s) => Ok(s),
       None => match get_replacement("%current_directory%".to_string(), args) {
-        Ok(s) => Ok(s), // Already sanitized from recursive call
+        Ok(s) => Ok(s),
         Err(e) => Err(e),
       },
     },
@@ -251,10 +310,10 @@ fn get_replacement(s: String, args: crate::Args) -> Result<String, Extrapolation
         } else {
           v.last().unwrap().to_string()
         };
-        Ok(sanitize_name(&raw_name))
+        Ok(raw_name)
       }
       None => match get_replacement("%current_directory_short%".to_string(), args) {
-        Ok(s) => Ok(s), // Already sanitized from recursive call
+        Ok(s) => Ok(s),
         Err(e) => Err(e),
       },
     },
@@ -278,6 +337,8 @@ mod tests {
       populate: false,
       backend: None,
       if_exists: crate::backend::ExistingWorkspacePolicy::Reuse,
+      completions: None,
+      print_schema: false,
       path: Some(path.to_string()),
     }
   }
@@ -297,9 +358,12 @@ mod tests {
   #[test]
   fn multiple_variables_are_extrapolated() {
     let config = ConfigSchema {
+      before_script: None,
       session: SessionSchema {
         name: "%selected_directory_short%-%project_hash_short%".to_string(),
         starting_dir: Some("%selected_directory%".to_string()),
+        command_before: None,
+        environment: None,
       },
       windows: Vec::new(),
       backend: None,
@@ -315,20 +379,28 @@ mod tests {
     let mut env = BTreeMap::new();
     env.insert("PROJECT_DIR".to_string(), "%selected_directory%".to_string());
     let config = ConfigSchema {
+      before_script: None,
       session: SessionSchema {
         name: "project".to_string(),
         starting_dir: Some("/tmp".to_string()),
+        command_before: None,
+        environment: None,
       },
       windows: vec![WindowSchema {
         name: "tests".to_string(),
         starting_dir: None,
-        set_active: None,
+        focus: None,
         index: None,
+        layout: None,
+        command_before: None,
+        environment: None,
         panes: Some(vec![PaneSchema {
-          command: Some("cd %selected_directory%".to_string()),
+          command: Some(vec!["cd %selected_directory%".to_string()]),
           is_vertical_split: None,
           starting_dir: Some("%selected_directory%/tests".to_string()),
           env: Some(env),
+          focus: None,
+          environment: None,
         }]),
       }],
       backend: None,
@@ -336,7 +408,7 @@ mod tests {
 
     let processed = extrapolate(config, args("/tmp/project")).unwrap();
     let pane = &processed.windows[0].panes.as_ref().unwrap()[0];
-    assert_eq!(pane.command.as_deref(), Some("cd /tmp/project"));
+    assert_eq!(pane.command.as_deref(), Some(&["cd /tmp/project".to_string()][..]));
     assert_eq!(pane.starting_dir.as_deref(), Some("/tmp/project/tests"));
     assert_eq!(pane.env.as_ref().unwrap()["PROJECT_DIR"], "/tmp/project");
   }

@@ -27,7 +27,7 @@ use sha2::{Digest, Sha256};
 
 use crate::backend::{
   ApplyOutcome, Backend, BackendCapabilities, BackendError, CommandSpec, ExistingWorkspacePolicy,
-  PanePlan, SplitDirection, WorkspaceHandle, WorkspacePlan,
+  PanePlan, SplitDirection, WorkspaceHandle, WorkspacePlan, run_before_script,
 };
 
 /// Herdr implementation of the `Backend` trait.
@@ -217,6 +217,9 @@ impl Backend for HerdrBackend {
       explicit_window_indices: false,
       pane_working_directories: true,
       pane_environment_variables: true,
+      session_environment_variables: false,
+      layouts: false,
+      pane_focus: false,
       direct_process_execution: false,
       output_capture: false,
       wait_for_output: false,
@@ -268,6 +271,8 @@ impl Backend for HerdrBackend {
       }
       WorkspaceLookup::NotFound => {}
     }
+
+    run_before_script(plan)?;
 
     let starting_dir = plan.starting_dir.clone().unwrap_or_else(|| ".".to_string());
     let created: HerdrResponse<WorkspaceCreateResult> = match self.herdr_typed(&[
@@ -345,7 +350,13 @@ impl Backend for HerdrBackend {
           if j != 0 {
             cur_pane = split_pane(self, &cur_pane, pane)?;
           }
-          if let Some(cmd) = &pane.command {
+          for pre in [&plan.command_before, &window.command_before]
+            .into_iter()
+            .flatten()
+          {
+            self.herdr(&["pane", "run", &cur_pane, pre])?;
+          }
+          for cmd in &pane.commands {
             let command = match cmd {
               CommandSpec::Shell(s) => s.clone(),
             };

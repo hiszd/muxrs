@@ -13,7 +13,7 @@
 
 use crate::backend::{
   ApplyOutcome, Backend, BackendCapabilities, BackendError, CommandSpec, ExistingWorkspacePolicy,
-  SplitDirection, WindowPlan, WorkspaceHandle, WorkspacePlan,
+  SplitDirection, WindowPlan, WorkspaceHandle, WorkspacePlan, run_before_script,
 };
 use crate::config::schema::{SessionSchema, WindowSchema};
 
@@ -115,6 +115,22 @@ impl Session {
     }
   }
 
+  /// Creates a new window at a specific index in the tmux session.
+  ///
+  /// # Arguments
+  /// * `config` - The window schema containing name and starting directory
+  /// * `index` - The window index to create at
+  pub fn new_window_with_index(
+    &self,
+    config: &WindowSchema,
+    index: usize,
+  ) -> Result<(), TmuxError> {
+    match command::new_window_with_index(&self.config, config, index) {
+      Ok(_) => Ok(()),
+      Err(e) => Err(TmuxError::UnknownError(e.to_string())),
+    }
+  }
+
   /// Kills a window in the tmux session.
   ///
   /// # Arguments
@@ -180,6 +196,43 @@ impl Session {
       Err(e) => Err(TmuxError::UnknownError(e.to_string())),
     }
   }
+
+  /// Selects/focuses a specific pane in a window.
+  ///
+  /// # Arguments
+  /// * `window` - The window schema containing the window name
+  /// * `pane_index` - The pane index to select (0-based)
+  pub fn select_pane(&self, window: &WindowSchema, pane_index: usize) -> Result<(), TmuxError> {
+    match command::select_pane(&self.name, &window.name, pane_index) {
+      Ok(_) => Ok(()),
+      Err(e) => Err(TmuxError::UnknownError(e.to_string())),
+    }
+  }
+
+  /// Sets an environment variable in the tmux session.
+  ///
+  /// # Arguments
+  /// * `key` - The environment variable name
+  /// * `value` - The environment variable value
+  pub fn set_environment(&self, key: &str, value: &str) -> Result<(), TmuxError> {
+    match command::set_environment(&self.name, key, value) {
+      Ok(_) => Ok(()),
+      Err(e) => Err(TmuxError::UnknownError(e.to_string())),
+    }
+  }
+
+  /// Applies a layout to a window in the tmux session.
+  ///
+  /// # Arguments
+  /// * `window_index` - The window index
+  /// * `layout` - The layout string (e.g. "main-vertical", "even-horizontal")
+  pub fn select_layout(&self, window_index: usize, layout: &str) -> Result<(), TmuxError> {
+    // `window_index` is already the real tmux index.
+    match command::select_layout(&self.name, window_index, layout) {
+      Ok(_) => Ok(()),
+      Err(e) => Err(TmuxError::UnknownError(e.to_string())),
+    }
+  }
 }
 
 /// Capabilities of the tmux backend.
@@ -188,6 +241,9 @@ pub fn tmux_capabilities() -> BackendCapabilities {
     explicit_window_indices: true,
     pane_working_directories: true,
     pane_environment_variables: false,
+    session_environment_variables: true,
+    layouts: true,
+    pane_focus: true,
     direct_process_execution: false,
     output_capture: false,
     wait_for_output: false,
@@ -237,47 +293,44 @@ impl Backend for TmuxBackend {
     }
 
     let starting_dir = plan.starting_dir.clone().unwrap_or_else(|| ".".to_string());
-    let create_result = new_session(plan.name.clone(), Some(starting_dir.clone()));
-    let session = match create_result {
-      Ok(()) => Session::new(SessionSchema {
-        name: plan.name.clone(),
-        starting_dir: plan.starting_dir.clone(),
-      }),
-      Err(create_error) => {
-        // `new-session` is authoritative. Only a confirmed existing session
-        // converts this failure into Reuse/AlreadyExists; all other failures
-        // remain errors.
-        match session_exists(plan.name.clone()) {
-          Ok(true) => {
-            let effective_policy = if policy == ExistingWorkspacePolicy::Prompt {
-              crate::backend::prompt_for_replacement(&plan.name)?
-            } else {
-              policy
-            };
-            return match effective_policy {
-              ExistingWorkspacePolicy::Reuse => Ok(ApplyOutcome::Reused(WorkspaceHandle {
-                id: plan.name.clone(),
-              })),
-              ExistingWorkspacePolicy::Fail => Err(BackendError::AlreadyExists(plan.name.clone())),
-              ExistingWorkspacePolicy::Replace => {
-                Err(BackendError::Unsupported("replace for the tmux backend".into()))
-              }
-              ExistingWorkspacePolicy::Prompt | ExistingWorkspacePolicy::Reconcile => {
-                unreachable!("prompt is resolved before applying the policy")
-              }
-            };
-          }
-          Ok(false) => return Err(BackendError::CommandFailed(create_error.to_string())),
-          Err(query_error) => {
-            return Err(BackendError::CommandFailed(format!(
-              "{}; could not determine whether the workspace exists: {}",
-              create_error, query_error
-            )));
-          }
+
+    if session_exists(plan.name.clone()).map_err(|e| BackendError::CommandFailed(e.to_string()))? {
+      let effective_policy = if policy == ExistingWorkspacePolicy::Prompt {
+        crate::backend::prompt_for_replacement(&plan.name)?
+      } else {
+        policy
+      };
+      return match effective_policy {
+        ExistingWorkspacePolicy::Reuse => Ok(ApplyOutcome::Reused(WorkspaceHandle {
+          id: plan.name.clone(),
+        })),
+        ExistingWorkspacePolicy::Fail => Err(BackendError::AlreadyExists(plan.name.clone())),
+        ExistingWorkspacePolicy::Replace => {
+          Err(BackendError::Unsupported("replace for the tmux backend".into()))
         }
-      }
-    };
+        ExistingWorkspacePolicy::Prompt | ExistingWorkspacePolicy::Reconcile => {
+          unreachable!("prompt is resolved before applying the policy")
+        }
+      };
+    }
+
+    run_before_script(plan)?;
+    new_session(plan.name.clone(), Some(starting_dir.clone()))
+      .map_err(|e| BackendError::CommandFailed(e.to_string()))?;
+
+    let session = Session::new(SessionSchema {
+      name: plan.name.clone(),
+      starting_dir: plan.starting_dir.clone(),
+      command_before: None,
+      environment: None,
+    });
     let base_index = session.base_index;
+
+    for (key, value) in &plan.environment {
+      session
+        .set_environment(key, value)
+        .map_err(|e| BackendError::CommandFailed(e.to_string()))?;
+    }
 
     let configuration = (|| -> Result<(), BackendError> {
       let mut active_windows: Vec<WindowPlan> = Vec::new();
@@ -301,6 +354,13 @@ impl Backend for TmuxBackend {
             .map_err(|e| BackendError::CommandFailed(e.to_string()))?;
         }
 
+        for (key, value) in &window.environment {
+          session
+            .set_environment(key, value)
+            .map_err(|e| BackendError::CommandFailed(e.to_string()))?;
+        }
+
+        let mut focused_pane: Option<usize> = None;
         if !window.panes.is_empty() {
           for (j, pane) in window.panes.iter().enumerate() {
             if j == 0 {
@@ -319,7 +379,32 @@ impl Backend for TmuxBackend {
                 )
                 .map_err(|e| BackendError::CommandFailed(e.to_string()))?;
             }
-            if let Some(cmd) = &pane.command {
+
+            if pane.focus && focused_pane.is_none() {
+              focused_pane = Some(j);
+            } else if pane.focus {
+              tracing::warn!(
+                "multiple panes marked as focused in window '{}'; using pane {}",
+                window.name,
+                focused_pane.unwrap_or_default()
+              );
+            }
+
+            for (key, value) in &pane.environment {
+              session
+                .set_environment(key, value)
+                .map_err(|e| BackendError::CommandFailed(e.to_string()))?;
+            }
+
+            for pre in [&plan.command_before, &window.command_before]
+              .into_iter()
+              .flatten()
+            {
+              session
+                .send_keys(&window_schema(window), pre, None)
+                .map_err(|e| BackendError::CommandFailed(e.to_string()))?;
+            }
+            for cmd in &pane.commands {
               let command = match cmd {
                 CommandSpec::Shell(s) => s.clone(),
               };
@@ -328,6 +413,17 @@ impl Backend for TmuxBackend {
                 .map_err(|e| BackendError::CommandFailed(e.to_string()))?;
             }
           }
+        }
+
+        if let Some(layout) = &window.layout {
+          session
+            .select_layout(window_idx, layout)
+            .map_err(|e| BackendError::CommandFailed(e.to_string()))?;
+        }
+        if let Some(pane_idx) = focused_pane {
+          session
+            .select_pane(&window_schema(window), pane_idx)
+            .map_err(|e| BackendError::CommandFailed(e.to_string()))?;
         }
 
         if window.active {
@@ -364,6 +460,8 @@ impl Backend for TmuxBackend {
     let err = command::attach(&SessionSchema {
       name: handle.id.clone(),
       starting_dir: None,
+      command_before: None,
+      environment: None,
     });
     Err(BackendError::CommandFailed(err.to_string()))
   }
@@ -374,8 +472,11 @@ fn window_schema(w: &WindowPlan) -> WindowSchema {
   WindowSchema {
     name: w.name.clone(),
     starting_dir: w.starting_dir.clone(),
-    set_active: Some(w.active),
+    focus: Some(w.active),
     index: w.index,
+    layout: w.layout.clone(),
+    command_before: w.command_before.clone(),
+    environment: Some(w.environment.iter().cloned().collect()),
     panes: None,
   }
 }

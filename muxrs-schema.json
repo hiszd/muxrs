@@ -1,0 +1,214 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ConfigSchema",
+  "description": "Represents the complete muxrs configuration loaded from muxrs.json.\n\nThis is the root configuration structure that defines a workspace with\nwindows (or tabs) and panes.",
+  "type": "object",
+  "properties": {
+    "backend": {
+      "description": "Optional backend selector: \"tmux\" (default) or \"herdr\".\n\nSelection precedence is CLI flag, `MUXRS_BACKEND` environment variable,\nthen this field. Selector names are case-insensitive.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "before_script": {
+      "description": "Script to run before building the workspace (new workspaces only).\n\nRuns via `sh -c`. A non-zero exit aborts workspace creation. Supports\nvariable substitution (e.g. `%selected_directory%`).",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "session": {
+      "description": "The session configuration (name and default starting directory).",
+      "$ref": "#/$defs/SessionSchema"
+    },
+    "windows": {
+      "description": "List of windows to create. Defaults to an empty vec if not specified.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/WindowSchema"
+      }
+    }
+  },
+  "required": [
+    "session"
+  ],
+  "$defs": {
+    "PaneSchema": {
+      "description": "Defines a pane within a window.",
+      "type": "object",
+      "properties": {
+        "command": {
+          "description": "Commands to execute in this pane, in order.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "env": {
+          "description": "Environment variables for processes launched in this pane.\n\nHerdr supports this directly; tmux rejects it as unsupported.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": null
+        },
+        "environment": {
+          "description": "Environment variables for this specific pane.\n\nOverrides session- and window-level variables with the same key.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": null
+        },
+        "focus": {
+          "description": "If true, focus this pane after all panes are created.",
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "is_vertical_split": {
+          "description": "If true, split vertically; if false or None, split horizontally.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "starting_dir": {
+          "description": "Optional working directory for this pane (capability-gated).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "SessionSchema": {
+      "description": "Defines a session (or workspace) with a name and optional starting directory.",
+      "type": "object",
+      "properties": {
+        "command_before": {
+          "description": "Command to run in every pane before its specific commands.\n\nUseful for version managers (nvm, rbenv), activating virtualenvs, etc.\nSupports variable substitution. Windows can override with their own\n`command_before`.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "environment": {
+          "description": "Environment variables applied to the whole workspace.\n\nWindows and panes can override these with the same key. Both keys and\nvalues support variable substitution.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": null
+        },
+        "name": {
+          "description": "Name of the session. Can use variables like `%selected_directory_short%`.",
+          "type": "string"
+        },
+        "starting_dir": {
+          "description": "Default starting directory for windows. Windows can override this.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "WindowSchema": {
+      "description": "Defines a window (or tab) within a workspace.",
+      "type": "object",
+      "properties": {
+        "command_before": {
+          "description": "Command to run in each pane before the pane's own commands.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "environment": {
+          "description": "Environment variables for this window's panes.\n\nOverrides session-level variables with the same key.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": null
+        },
+        "focus": {
+          "description": "If true, select this window after the workspace is created.\n\nAlso accepts the legacy key `set_active` for backward compatibility.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "index": {
+          "description": "Custom window index. Must be unique when specified.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "layout": {
+          "description": "Tmux layout string (e.g. \"main-vertical\", \"tiled\").",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "name": {
+          "description": "Name of the window (displayed in the status bar).",
+          "type": "string"
+        },
+        "panes": {
+          "description": "Panes to create in this window. `None` means a single default pane.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "$ref": "#/$defs/PaneSchema"
+          }
+        },
+        "starting_dir": {
+          "description": "Starting directory for this window. Falls back to the session directory.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ]
+    }
+  }
+}

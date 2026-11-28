@@ -1,23 +1,30 @@
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// Represents the complete muxrs configuration loaded from muxrs.json.
 ///
-/// This is the root configuration structure that defines a tmux session
-/// with its windows and panes.
-#[derive(Serialize, Deserialize, Debug, Clone)]
+/// This is the root configuration structure that defines a workspace with
+/// windows (or tabs) and panes.
+#[derive(JsonSchema, Serialize, Deserialize, Debug, Clone)]
 pub struct ConfigSchema {
-  /// The tmux session configuration (name and default starting directory)
+  /// The session configuration (name and default starting directory).
   pub session: SessionSchema,
-  /// List of windows to create in the tmux session.
-  /// Defaults to an empty vec if not specified.
+  /// List of windows to create. Defaults to an empty vec if not specified.
   #[serde(default)]
   pub windows: Vec<WindowSchema>,
   /// Optional backend selector: "tmux" (default) or "herdr".
+  ///
   /// Selection precedence is CLI flag, `MUXRS_BACKEND` environment variable,
   /// then this field. Selector names are case-insensitive.
   #[serde(default)]
   pub backend: Option<String>,
+  /// Script to run before building the workspace (new workspaces only).
+  ///
+  /// Runs via `sh -c`. A non-zero exit aborts workspace creation. Supports
+  /// variable substitution (e.g. `%selected_directory%`).
+  #[serde(default)]
+  pub before_script: Option<String>,
 }
 
 /// Global settings that cascade into local configurations.
@@ -37,13 +44,14 @@ pub struct GlobalConfigSchema {
 }
 
 impl ConfigSchema {
-  /// Creates a new ConfigSchema with the given session and windows.
+  /// Creates a new `ConfigSchema` with the given session and windows.
   #[allow(dead_code)]
   pub fn new(session: SessionSchema, windows: Vec<WindowSchema>) -> ConfigSchema {
     ConfigSchema {
       session,
       windows,
       backend: None,
+      before_script: None,
     }
   }
 }
@@ -51,73 +59,119 @@ impl ConfigSchema {
 impl Default for ConfigSchema {
   fn default() -> Self {
     ConfigSchema {
+      before_script: None,
+      backend: None,
       session: SessionSchema {
         name: "%selected_directory_short%".to_string(),
         starting_dir: Some("%selected_directory%".to_string()),
+        command_before: None,
+        environment: None,
       },
       windows: vec![
         WindowSchema {
           name: "nvim".to_string(),
           starting_dir: None,
-          set_active: Some(true),
-          index: None, // ✅ Auto-assign (will be 0 or base_index)
+          focus: Some(true),
+          index: None,
+          layout: None,
+          command_before: None,
+          environment: None,
           panes: Some(vec![PaneSchema {
-            command: Some("nvim".to_string()),
+            command: Some(vec!["nvim".to_string()]),
             is_vertical_split: None,
             starting_dir: None,
             env: None,
+            focus: None,
+            environment: None,
           }]),
         },
         WindowSchema {
           name: "terminal".to_string(),
           starting_dir: None,
-          set_active: None,
-          index: None, // ✅ Auto-assign (will be 1 or base_index+1)
+          focus: None,
+          index: None,
+          layout: None,
+          command_before: None,
+          environment: None,
           panes: None,
         },
       ],
-      backend: None,
     }
   }
 }
 
-/// Defines a tmux session with a name and optional default starting directory.
-#[derive(Serialize, Deserialize, Debug, Clone)]
+/// Defines a session (or workspace) with a name and optional starting directory.
+#[derive(JsonSchema, Serialize, Deserialize, Debug, Clone)]
 pub struct SessionSchema {
-  /// Name of the tmux session. Can use variables like `%selected_directory_short%`.
+  /// Name of the session. Can use variables like `%selected_directory_short%`.
   pub name: String,
   /// Default starting directory for windows. Windows can override this.
   pub starting_dir: Option<String>,
+  /// Command to run in every pane before its specific commands.
+  ///
+  /// Useful for version managers (nvm, rbenv), activating virtualenvs, etc.
+  /// Supports variable substitution. Windows can override with their own
+  /// `command_before`.
+  #[serde(default)]
+  pub command_before: Option<String>,
+  /// Environment variables applied to the whole workspace.
+  ///
+  /// Windows and panes can override these with the same key. Both keys and
+  /// values support variable substitution.
+  #[serde(default)]
+  pub environment: Option<HashMap<String, String>>,
 }
 
-/// Defines a window within a tmux session.
-#[derive(Serialize, Deserialize, Debug, Clone)]
+/// Defines a window (or tab) within a workspace.
+#[derive(JsonSchema, Serialize, Deserialize, Debug, Clone)]
 pub struct WindowSchema {
-  /// Name of the window (displayed in tmux status bar).
+  /// Name of the window (displayed in the status bar).
   pub name: String,
-  /// Starting directory for this window. If None, uses session's starting_dir.
+  /// Starting directory for this window. Falls back to the session directory.
   pub starting_dir: Option<String>,
-  /// If true, this window will be selected/activated after session creation.
-  pub set_active: Option<bool>,
-  /// Custom tmux window index (optional). Must be unique across all windows.
-  /// Reasonable value < 1000. If None, auto-assigns based on position + base_index.
+  /// If true, select this window after the workspace is created.
+  ///
+  /// Also accepts the legacy key `set_active` for backward compatibility.
+  #[serde(alias = "set_active")]
+  pub focus: Option<bool>,
+  /// Custom window index. Must be unique when specified.
   pub index: Option<usize>,
-  /// List of panes to create in this window. Each pane can run a command.
-  /// Defaults to None (single pane with no command).
+  /// Tmux layout string (e.g. "main-vertical", "tiled").
+  #[serde(default)]
+  pub layout: Option<String>,
+  /// Command to run in each pane before the pane's own commands.
+  #[serde(default)]
+  pub command_before: Option<String>,
+  /// Environment variables for this window's panes.
+  ///
+  /// Overrides session-level variables with the same key.
+  #[serde(default)]
+  pub environment: Option<HashMap<String, String>>,
+  /// Panes to create in this window. `None` means a single default pane.
   #[serde(default)]
   pub panes: Option<Vec<PaneSchema>>,
 }
 
 /// Defines a pane within a window.
-#[derive(Serialize, Deserialize, Debug, Clone)]
+#[derive(JsonSchema, Serialize, Deserialize, Debug, Clone)]
 pub struct PaneSchema {
-  /// Command to execute in this pane (e.g., "nvim", "top", "htop").
-  pub command: Option<String>,
+  /// Commands to execute in this pane, in order.
+  pub command: Option<Vec<String>>,
   /// If true, split vertically; if false or None, split horizontally.
-  pub is_vertical_split: Option<bool>, // dictates split direction [9]
-  /// Optional working directory for this pane.
+  pub is_vertical_split: Option<bool>,
+  /// Optional working directory for this pane (capability-gated).
   pub starting_dir: Option<String>,
   /// Environment variables for processes launched in this pane.
+  ///
+  /// Herdr supports this directly; tmux rejects it as unsupported.
   #[serde(default)]
   pub env: Option<BTreeMap<String, String>>,
+  /// If true, focus this pane after all panes are created.
+  #[serde(default)]
+  pub focus: Option<bool>,
+  /// Environment variables for this specific pane.
+  ///
+  /// Overrides session- and window-level variables with the same key.
+  #[serde(default)]
+  pub environment: Option<HashMap<String, String>>,
 }

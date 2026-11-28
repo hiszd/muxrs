@@ -1,0 +1,29 @@
+{
+  "session": {
+    "name": "muxrs_rust",
+    "starting_dir": "%selected_directory%"
+  },
+  "windows": [
+    {
+      "name": "nvim",
+      "layout": "tiled",
+      "focus": true,
+      "panes": [
+        {
+          "command": [
+            "nvim"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "terminal",
+      "layout": "tiled"
+    },
+    {
+      "name": "stuff",
+      "layout": "tiled",
+      "starting_dir": "~/.config"
+    }
+  ]
+}

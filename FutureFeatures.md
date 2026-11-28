@@ -1,0 +1,188 @@
+# Future Features
+
+This document outlines features that would improve muxrs, inspired by feature gaps identified when comparing with tmuxinator and tmuxp.
+
+---
+
+## 1. Window Layout
+
+### Problem
+
+Currently, all panes within a window are split in the order they appear in the config, with no control over the final arrangement. The user gets whatever layout results from the sequence of `split-window` calls (alternating horizontal/vertical based on `is_vertical_split`). There's no way to say "I want a large pane on the left and small ones stacked on the right" without manually rearranging in tmux after session creation.
+
+### Proposed Config Change
+
+Add an optional `layout` field to `WindowSchema` in `src/config/schema.rs`:
+
+```json
+{
+  "windows": [
+    {
+      "name": "editor",
+      "layout": "main-vertical",
+      "panes": [
+        { "command": "nvim", "is_vertical_split": true },
+        { "command": "npm run dev" },
+        { "command": "git log --oneline --graph" }
+      ]
+    }
+  ]
+}
+```
+
+### Spec
+
+- **Type**: `Option<String>` on `WindowSchema`
+- **Valid values**: Any tmux layout string. Common built-in layouts: `even-horizontal`, `even-vertical`, `main-horizontal`, `main-vertical`, `tiled`. Also accepts custom layout strings copied from `tmux list-windows`.
+- **Behavior**: If `layout` is `Some(...)`, call `tmux select-layout -t session:window <layout>` after all panes have been created in that window.
+- **Precedence**: Layout is applied after all pane splits and commands are executed for the window. If layout results in fewer visible panes than total panes, tmux side-steps excess panes (normal tmux behavior).
+- **Default**: `None` — no layout command is sent; tmux uses its default split-based layout.
+
+### Implementation Notes
+
+- Location: Add the field to `WindowSchema`, `serde(default)` so existing configs don't break.
+- Location: In `main.rs`, after the pane loop for each window (after `send_keys` calls, around line 287), add:
+
+  ```rust
+  if let Some(layout) = &window.layout {
+      match session.select_layout(window_idx, layout) {
+          Ok(_) => tracing::info!("Applied layout {} to window {}", layout, window.name),
+          Err(e) => tracing::error!("Failed to apply layout: {}", e),
+      }
+  }
+  ```
+
+- New method on `Session`: `select_layout(window_index: usize, layout: &str)` calling `command::select_layout(session_name, window_index, layout)`.
+- New command: `tmux select-layout -t session_name:window_index layout_name`.
+- The `index` in `WindowSchema` (already implemented) determines the target window index for the layout command.
+
+---
+
+## 2. Multi-Command Panes — ✅ Implemented
+
+Now updated to use `"command": ["cmd1", "cmd2"]` syntax. See `PaneSchema.command: Option<Vec<String>>`.
+
+## 3. Local Project Config (`.muxrs.json`) — ✅ Implemented
+
+Now checks for `./muxrs.json` (or `[PATH]/muxrs.json`) before falling through to git root config. Takes priority when both exist.
+
+---
+
+## 4. Pre-Window Command (`command_before`) — ✅ Implemented
+
+**Implementation**: `session.command_before` and `window.command_before` fields on the respective schema structs. See README for config docs.
+
+---
+
+## 5. Shell Completions — ✅ Implemented
+
+**Implementation**: `--completions <SHELL>` CLI flag via `clap_complete`, pre-generated scripts in `completions/`. See README for usage.
+
+---
+
+## 6. Per-Window Pre-Command (`command_before`) — ✅ Implemented
+
+**Implementation**: Both `session.command_before` and `window.command_before` are implemented. Execution order per pane: `session.command_before` → `window.command_before` → `pane.command[0]` ... `pane.command[N]`. Both are independently optional.
+
+---
+
+## 7. Before-Script Hook (`before_script`) — ✅ Implemented
+
+**Implementation**: `config.before_script` field on `ConfigSchema`, runs via `sh -c` on new session creation (not on attach). Variable substitution supported. See README for usage.
+
+---
+
+## 8. Tmux Options Support (`options` / `options_after`)
+
+### Problem
+
+Users have no way to set tmux window or session options from the config. Features like `synchronize-panes` (typing in all panes simultaneously), `automatic-rename`, `remain-on-exit`, and `main-pane-height` require manual `tmux set-option` commands after session creation. This breaks the "reproducible environment" promise.
+
+### Proposed Config Change
+
+Add optional `options` and `options_after` fields at the window level (and optionally session/server level):
+
+```json
+{
+  "session": {
+    "name": "dev-session",
+    "options": {
+      "default-shell": "/bin/bash"
+    }
+  },
+  "windows": [
+    {
+      "name": "logs",
+      "panes": [
+        { "command": ["tail -f /var/log/syslog"] },
+        { "command": ["htop"] }
+      ],
+      "options": {
+        "automatic-rename": false
+      },
+      "options_after": {
+        "synchronize-panes": true
+      }
+    }
+  ]
+}
+```
+
+### Spec
+
+- **Types**:
+  - `options`: `Option<HashMap<String, StringOrBool>>` on `SessionSchema` and `WindowSchema`. Applied before pane creation.
+  - `options_after`: `Option<HashMap<String, StringOrBool>>` on `WindowSchema`. Applied after all pane commands are sent.
+  - `global_options`: `Option<HashMap<String, StringOrBool>>` on `SessionSchema`. Server-wide options, applied once.
+- **Behavior**:
+  - `session.global_options`: Run `tmux set-option -g <key> <value>` before anything else.
+  - `session.options`: Run `tmux set-option -t <session> <key> <value>` after session creation.
+  - `window.options`: Run `tmux set-window-option -t <session>:<window> <key> <value>` after window creation (before pane splits).
+  - `window.options_after`: Run `tmux set-window-option -t <session>:<window> <key> <value>` after all pane commands and layout are applied.
+- **Value types**: Strings (e.g., `"main-pane-height": "67%"`) and booleans (e.g., `"synchronize-panes": true`) both need to serialize correctly. Use `serde_json::Value` or a custom enum.
+- **Default**: `None` — no options are set.
+
+### Implementation Notes
+
+- Add `global_options`, `options`, `options_after` fields to the relevant schema structs. Use `serde_json::Value` for values to accept both strings and booleans, or define a custom enum.
+- Tmux CLI mapping:
+  ```rust
+  fn set_option(session: &str, key: &str, value: &serde_json::Value) { ... }
+  fn set_window_option(session: &str, window: usize, key: &str, value: &serde_json::Value) { ... }
+  ```
+- For boolean values, tmux expects `on`/`off` (not `true`/`false`). Convert in the tmux command layer.
+- Order of operations per window:
+  1. `set-window-option` for `window.options`
+  2. Create panes
+  3. Send commands (`session.command_before`, `window.command_before`, `pane.command`)
+  4. Apply layout
+  5. `set-window-option` for `window.options_after`
+
+---
+
+## 9. Per-Pane Focus — ✅ Implemented
+
+**Implementation**: `pane.focus` on `PaneSchema` + `window.focus` (renamed from `set_active` with backward compat alias). See README for usage.
+
+---
+
+## 10. Environment Variables — ✅ Implemented
+
+**Implementation**: `environment: Option<HashMap<String, String>>` on `SessionSchema`, `WindowSchema`, and `PaneSchema`. Cascade via sequential `tmux set-environment -t <session>` calls. Both keys and values support variable substitution via `process()` in `extrapolate()`. See README for usage.
+
+### Spec (as implemented)
+
+- **Type**: `Option<HashMap<String, String>>` on `SessionSchema`, `WindowSchema`, and `PaneSchema`.
+- **Behavior**: Session env vars set after session creation. Window env vars set before processing that window's panes (override session). Pane env vars set before sending commands to that specific pane (override both).
+- **Variable substitution**: Both keys and values go through `process()` in `extrapolate()`.
+- **Default**: `None` — no additional environment variables are set.
+
+### Files Modified
+
+- `src/config/schema.rs` — Added `environment` field to all three schema structs
+- `src/config/postprocess.rs` — Added `process_env_vars()` helper, called in `extrapolate()`
+- `src/tmux/command.rs` — Added `set_environment()` tmux command
+- `src/tmux.rs` — Added `Session::set_environment()` method
+- `src/main.rs` — Cascade: session → window → pane level env var setting
+- `README.md` — Documented `environment` at all three levels
+- `src/config.rs` — 5 new tests (serialization, default, extrapolation)

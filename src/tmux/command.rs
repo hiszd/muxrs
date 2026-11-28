@@ -142,6 +142,31 @@ pub fn select_window(session_id: &str, window_id: &str) -> Result<(), TmuxComman
   }
 }
 
+/// Applies a layout to a window in a tmux session.
+///
+/// # Arguments
+/// * `session_id` - The session identifier
+/// * `window_index` - The window index
+/// * `layout` - The layout string (e.g. "main-vertical", "even-horizontal")
+// tmux select-layout -t {session}:{window} {layout}
+#[allow(dead_code)]
+pub fn select_layout(
+  session_id: &str,
+  window_index: usize,
+  layout: &str,
+) -> Result<(), TmuxCommandError> {
+  match Command::new("tmux")
+    .arg("select-layout")
+    .arg("-t")
+    .arg(format!("{}:{}", session_id, window_index))
+    .arg(layout)
+    .output()
+  {
+    Ok(_) => Ok(()),
+    Err(e) => Err(TmuxCommandError::UnknownError(e.to_string())),
+  }
+}
+
 /// Splits a window into multiple panes.
 ///
 /// # Arguments
@@ -209,6 +234,42 @@ pub fn new_window(
   }
 }
 
+/// Creates a new window in a tmux session at a specific index.
+///
+/// # Arguments
+/// * `session` - The session schema
+/// * `window` - The window schema containing name and starting directory
+/// * `index` - The window index to create at
+// tmux new-window -t {session}:{index} -n {window_name}
+#[allow(dead_code)]
+pub fn new_window_with_index(
+  session: &crate::config::schema::SessionSchema,
+  window: &crate::config::schema::WindowSchema,
+  index: usize,
+) -> Result<(), TmuxCommandError> {
+  let path = match window.starting_dir.clone() {
+    Some(p) => p,
+    None => session.starting_dir.clone().unwrap_or(".".to_string()),
+  };
+  match Command::new("tmux")
+    .arg("new-window")
+    .arg("-t")
+    .arg(format!("{}:{}", session.name, index))
+    .arg("-n")
+    .arg(window.name.clone())
+    .arg("-c")
+    .arg(path)
+    .output()
+  {
+    Ok(output) => {
+      let strng = String::from_utf8_lossy(&output.stdout).to_string();
+      println!("output: {}", strng);
+      Ok(())
+    }
+    Err(e) => Err(TmuxCommandError::UnknownError(e.to_string())),
+  }
+}
+
 /// Renames a window in a tmux session.
 ///
 /// # Arguments
@@ -256,6 +317,52 @@ pub fn respawn_window(
     .output()
   {
     Ok(output) => check_output("tmux respawn-window", output),
+    Err(e) => Err(TmuxCommandError::UnknownError(e.to_string())),
+  }
+}
+
+/// Selects/focuses a specific pane in a window.
+///
+/// # Arguments
+/// * `session_name` - The session name
+/// * `window_name` - The window name
+/// * `pane_index` - The pane index to select
+// tmux select-pane -t {session}:{window}.{pane_index}
+#[allow(dead_code)]
+pub fn select_pane(
+  session_name: &str,
+  window_name: &str,
+  pane_index: usize,
+) -> Result<(), TmuxCommandError> {
+  match Command::new("tmux")
+    .arg("select-pane")
+    .arg("-t")
+    .arg(format!("{}:{}.{}", session_name, window_name, pane_index))
+    .output()
+  {
+    Ok(_) => Ok(()),
+    Err(e) => Err(TmuxCommandError::UnknownError(e.to_string())),
+  }
+}
+
+/// Sets an environment variable in a tmux session.
+///
+/// # Arguments
+/// * `session_name` - The session name
+/// * `key` - The environment variable name
+/// * `value` - The environment variable value
+// tmux set-environment -t {session} {key} {value}
+#[allow(dead_code)]
+pub fn set_environment(session_name: &str, key: &str, value: &str) -> Result<(), TmuxCommandError> {
+  match Command::new("tmux")
+    .arg("set-environment")
+    .arg("-t")
+    .arg(session_name)
+    .arg(key)
+    .arg(value)
+    .output()
+  {
+    Ok(_) => Ok(()),
     Err(e) => Err(TmuxCommandError::UnknownError(e.to_string())),
   }
 }

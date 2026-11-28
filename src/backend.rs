@@ -4,18 +4,13 @@
 //! concrete backends (tmux, herdr) implement.
 //!
 //! The orchestrator builds a [`WorkspacePlan`] from the loaded config and hands
-//! it to a [`Backend`]. It never issues backend-specific commands directly, so
-//! tmux concepts (target strings, `base-index`, `send-keys`) stay trapped inside
-//! the tmux backend.
+//! it to a [`Backend`]. Backend-specific details (target strings, `base-index`,
+//! `send-keys`) stay inside the concrete backend.
 
 use crate::config::schema::ConfigSchema;
 use std::io::{self, Write};
 
 /// Direction in which a pane is split relative to its sibling.
-///
-/// The names describe the *result*, not backend terminology:
-/// - `Horizontal`: panes placed side by side (a vertical divider between them).
-/// - `Vertical`: panes stacked (a horizontal divider between them).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SplitDirection {
   /// Side-by-side panes (tmux `-h`, Herdr `right`).
@@ -27,34 +22,42 @@ pub enum SplitDirection {
 /// A command to execute inside a pane.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommandSpec {
-  /// Run `command` through the pane's shell (text sent then Enter).
+  /// Run `command` through the pane's shell.
   Shell(String),
 }
 
 /// A pane within a window.
 #[derive(Debug, Clone)]
 pub struct PanePlan {
-  /// Command to run in this pane, if any.
-  pub command: Option<CommandSpec>,
-  /// Split direction used to create this pane relative to the previous one.
-  /// `None` for the first (root) pane of a window.
+  /// Commands to run in this pane, in order.
+  pub commands: Vec<CommandSpec>,
+  /// Split direction relative to the previous pane; `None` for the root pane.
   pub split: Option<SplitDirection>,
   /// Optional per-pane working directory (capability-gated).
   pub starting_dir: Option<String>,
-  /// Optional per-pane environment variables (capability-gated).
+  /// Environment for processes launched by this pane (capability-gated).
   pub env: Vec<(String, String)>,
+  /// Whether this pane should be focused after creation (capability-gated).
+  pub focus: bool,
+  /// Session-style environment overrides applied before this pane's commands.
+  pub environment: Vec<(String, String)>,
 }
 
-/// A window/tab within a workspace.
+/// A window (or tab) within a workspace.
 #[derive(Debug, Clone)]
 pub struct WindowPlan {
   pub name: String,
-  /// Optional explicit index. Unsupported by backends without
-  /// `explicit_window_indices` capability.
+  /// Explicit window index; unsupported by backends without that capability.
   pub index: Option<usize>,
   pub starting_dir: Option<String>,
   pub panes: Vec<PanePlan>,
   pub active: bool,
+  /// Tmux layout string; unsupported by backends without that capability.
+  pub layout: Option<String>,
+  /// Command run in each pane before that pane's own commands.
+  pub command_before: Option<String>,
+  /// Window-level environment overrides.
+  pub environment: Vec<(String, String)>,
 }
 
 /// A complete, backend-agnostic description of the workspace to create.
@@ -65,6 +68,18 @@ pub struct WorkspacePlan {
   pub windows: Vec<WindowPlan>,
   /// Optional backend selector carried from config (CLI/env win over this).
   pub backend: Option<String>,
+  /// Script run before creating a new workspace (capability-independent).
+  pub before_script: Option<String>,
+  /// Session-level command run in every pane before pane commands.
+  pub command_before: Option<String>,
+  /// Session-level environment variables.
+  pub environment: Vec<(String, String)>,
+}
+
+fn sorted_env(env: &Option<std::collections::HashMap<String, String>>) -> Vec<(String, String)> {
+  let mut values: Vec<_> = env.clone().unwrap_or_default().into_iter().collect();
+  values.sort_by(|a, b| a.0.cmp(&b.0));
+  values
 }
 
 impl WorkspacePlan {
@@ -77,7 +92,10 @@ impl WorkspacePlan {
         name: w.name.clone(),
         index: w.index,
         starting_dir: w.starting_dir.clone(),
-        active: w.set_active.unwrap_or(false),
+        active: w.focus.unwrap_or(false),
+        layout: w.layout.clone(),
+        command_before: w.command_before.clone(),
+        environment: sorted_env(&w.environment),
         panes: w
           .panes
           .clone()
@@ -85,7 +103,13 @@ impl WorkspacePlan {
           .into_iter()
           .enumerate()
           .map(|(j, p)| PanePlan {
-            command: p.command.clone().map(CommandSpec::Shell),
+            commands: p
+              .command
+              .clone()
+              .unwrap_or_default()
+              .into_iter()
+              .map(CommandSpec::Shell)
+              .collect(),
             split: if j == 0 {
               None
             } else {
@@ -97,15 +121,21 @@ impl WorkspacePlan {
             },
             starting_dir: p.starting_dir.clone(),
             env: p.env.clone().unwrap_or_default().into_iter().collect(),
+            focus: p.focus.unwrap_or(false),
+            environment: sorted_env(&p.environment),
           })
           .collect(),
       })
       .collect();
+
     WorkspacePlan {
       name: config.session.name.clone(),
       starting_dir: config.session.starting_dir.clone(),
       windows,
       backend: config.backend.clone(),
+      before_script: config.before_script.clone(),
+      command_before: config.session.command_before.clone(),
+      environment: sorted_env(&config.session.environment),
     }
   }
 
@@ -128,13 +158,48 @@ impl WorkspacePlan {
         .iter()
         .any(|w| w.panes.iter().any(|p| !p.env.is_empty()))
     {
-      return Err(BackendError::Unsupported("per-pane environment variables".to_string()));
+      return Err(BackendError::Unsupported("per-pane process environment".to_string()));
+    }
+    if !caps.session_environment_variables
+      && (!self.environment.is_empty()
+        || self
+          .windows
+          .iter()
+          .any(|w| !w.environment.is_empty() || w.panes.iter().any(|p| !p.environment.is_empty())))
+    {
+      return Err(BackendError::Unsupported("session environment cascade".to_string()));
+    }
+    if !caps.layouts && self.windows.iter().any(|w| w.layout.is_some()) {
+      return Err(BackendError::Unsupported("window layouts".to_string()));
+    }
+    if !caps.pane_focus && self.windows.iter().any(|w| w.panes.iter().any(|p| p.focus)) {
+      return Err(BackendError::Unsupported("per-pane focus".to_string()));
     }
     Ok(())
   }
 }
 
-/// Opaque handle to a created workspace. The orchestrator never interprets it.
+/// Run the configured `before_script` for a workspace that is about to be created.
+pub fn run_before_script(plan: &WorkspacePlan) -> Result<(), BackendError> {
+  let Some(script) = &plan.before_script else {
+    return Ok(());
+  };
+  let status = std::process::Command::new("sh")
+    .arg("-c")
+    .arg(script)
+    .status()
+    .map_err(|e| BackendError::CommandFailed(format!("failed to execute before_script: {e}")))?;
+  if !status.success() {
+    return Err(BackendError::CommandFailed(format!(
+      "before_script failed with exit code {:?}",
+      status.code()
+    )));
+  }
+  tracing::info!("Executed before_script");
+  Ok(())
+}
+
+/// Opaque handle to a created workspace.
 #[derive(Debug, Clone)]
 pub struct WorkspaceHandle {
   pub id: String,
@@ -155,25 +220,18 @@ pub struct PaneHandle {
 /// Features a backend may or may not support.
 #[derive(Debug, Clone, Copy)]
 pub struct BackendCapabilities {
-  /// Explicit numeric window indices.
   pub explicit_window_indices: bool,
-  /// Per-window/per-pane working directories.
   pub pane_working_directories: bool,
-  /// Per-pane environment variables.
   pub pane_environment_variables: bool,
-  /// Spawn a process directly (vs. typing into a shell).
+  pub session_environment_variables: bool,
+  pub layouts: bool,
+  pub pane_focus: bool,
   pub direct_process_execution: bool,
-  /// Read pane output back.
   pub output_capture: bool,
-  /// Wait for pane output / agent state.
   pub wait_for_output: bool,
-  /// Can make a workspace visible to the user (attach/focus).
   pub attach: bool,
-  /// Can reconcile/replace an existing workspace.
   pub reconciliation: bool,
-  /// Native git worktree workspaces.
   pub worktrees: bool,
-  /// Can show user notifications.
   pub notifications: bool,
 }
 
@@ -242,9 +300,6 @@ pub trait Backend {
   ) -> Result<ApplyOutcome, BackendError>;
 
   /// Make the workspace visible to the user (attach/focus).
-  ///
-  /// For tmux and herdr this execs into the client and does not return on
-  /// success; on failure it returns an error.
   fn attach(&mut self, handle: &WorkspaceHandle) -> Result<(), BackendError>;
 }
 
@@ -306,9 +361,6 @@ fn resolve_backend_with_env(
 }
 
 /// Warn about every invalid backend selector present in the invocation.
-///
-/// This is used by `--verify`, which validates selector syntax without letting
-/// invalid selectors make an otherwise valid configuration fail.
 pub fn warn_invalid_backend_selectors(args: &crate::Args, config: &ConfigSchema) {
   let env_backend = std::env::var("MUXRS_BACKEND").ok();
   warn_invalid_backend_selectors_with_env(args, config, env_backend.as_deref());
@@ -447,26 +499,37 @@ mod tests {
       session: SessionSchema {
         name: "proj".into(),
         starting_dir: Some("/tmp/proj".into()),
+        command_before: None,
+        environment: None,
       },
       backend: None,
+      before_script: None,
       windows: vec![
         WindowSchema {
           name: "editor".into(),
           starting_dir: None,
-          set_active: Some(true),
+          focus: Some(true),
           index: None,
+          layout: None,
+          command_before: None,
+          environment: None,
           panes: Some(vec![PaneSchema {
-            command: Some("nvim".into()),
+            command: Some(vec!["nvim".into()]),
             is_vertical_split: None,
             starting_dir: None,
             env: None,
+            focus: None,
+            environment: None,
           }]),
         },
         WindowSchema {
           name: "term".into(),
           starting_dir: Some("/tmp/proj/b".into()),
-          set_active: None,
+          focus: None,
           index: None,
+          layout: None,
+          command_before: None,
+          environment: None,
           panes: None,
         },
       ],
@@ -479,7 +542,7 @@ mod tests {
     assert_eq!(plan.name, "proj");
     assert_eq!(plan.windows.len(), 2);
     assert!(plan.windows[0].active);
-    assert_eq!(plan.windows[0].panes[0].command, Some(CommandSpec::Shell("nvim".into())));
+    assert_eq!(plan.windows[0].panes[0].commands, vec![CommandSpec::Shell("nvim".into())]);
     assert_eq!(plan.windows[1].starting_dir.as_deref(), Some("/tmp/proj/b"));
   }
 
@@ -487,25 +550,16 @@ mod tests {
   fn plan_preserves_pane_working_directory_and_environment() {
     let mut env = BTreeMap::new();
     env.insert("RUST_LOG".to_string(), "debug".to_string());
-    let config = ConfigSchema {
-      session: SessionSchema {
-        name: "proj".into(),
-        starting_dir: Some("/tmp/proj".into()),
-      },
-      backend: Some("herdr".into()),
-      windows: vec![WindowSchema {
-        name: "tests".into(),
-        starting_dir: None,
-        set_active: None,
-        index: None,
-        panes: Some(vec![PaneSchema {
-          command: Some("cargo test".into()),
-          is_vertical_split: None,
-          starting_dir: Some("/tmp/proj/tests".into()),
-          env: Some(env),
-        }]),
-      }],
-    };
+    let mut config = sample_config();
+    config.backend = Some("herdr".into());
+    config.windows[0].panes = Some(vec![PaneSchema {
+      command: Some(vec!["cargo test".into()]),
+      is_vertical_split: None,
+      starting_dir: Some("/tmp/proj/tests".into()),
+      env: Some(env),
+      focus: None,
+      environment: None,
+    }]);
 
     let plan = WorkspacePlan::from_config(&config);
     assert_eq!(plan.windows[0].panes[0].starting_dir.as_deref(), Some("/tmp/proj/tests"));
@@ -569,6 +623,8 @@ mod tests {
       no_attach: true,
       verify: false,
       populate: false,
+      completions: None,
+      print_schema: false,
       backend: selector.map(str::to_string),
       if_exists: ExistingWorkspacePolicy::Reuse,
       path: None,
