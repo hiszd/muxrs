@@ -228,6 +228,26 @@ explicitly with `herdr --session <name>`. muxrs now resolves the effective
 session once and passes it to the TUI during attach, while reusing the same
 helper for workspace locking.
 
+---
+
+### 13. ✅ Merge `github/main` Into the Backend Branch
+
+Integrated the upstream GitHub feature line with the Herdr backend work on a
+dedicated merge commit after the stale `d008c72` replay conflict was dropped in
+favor of a full merge. The merged tree preserves both sets of behavior:
+
+- upstream `before_script`, focus, layouts, `command_before`, environment
+  cascade, multi-command panes, completions, `$schema` injection, and local
+  in-directory config precedence;
+- local backend selection, global backend defaults, existing-workspace
+  policies, Herdr adapter, and pane working-directory/process-environment
+  capabilities.
+
+`WorkspacePlan` now carries the upstream fields into the tmux backend, and the
+JSON schema plus shell completions were regenerated. Verification: `cargo fmt`,
+`cargo clippy --all-targets --all-features`, and `cargo test --all-targets`
+(63 tests) pass.
+
 ## Future Tasks (Not Immediately Implemented)
 
 ### Simplifying Config Resolution
