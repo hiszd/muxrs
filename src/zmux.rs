@@ -168,6 +168,27 @@ impl ZmuxBackend {
     self.run_script(&source, None, &[]).map(|_| ())
   }
 
+  /// Set a Tab's one-based index.
+  fn update_tab_index(&self, tab_id: &str, index: usize) -> Result<(), BackendError> {
+    let source = format!("cmd.tab.update({{ id = {}, index = {} }})", lua_string(tab_id), index);
+    self.run_script(&source, None, &[]).map(|_| ())
+  }
+
+  /// Reassign Tab indexes in a Workspace to start at 1, preserving order.
+  ///
+  /// A Tab's index stays with it when other Tabs close, so removing the
+  /// automatic Tab leaves the configured Tabs starting at index 2. The
+  /// headless Tab list carries no stored index, but it is ordered by it,
+  /// so each Tab in list order is assigned its one-based position.
+  /// Assigning in ascending order never swaps: every target index is
+  /// either free or was just vacated by the previous assignment.
+  fn reindex_tabs(&self, workspace_id: &str) -> Result<(), BackendError> {
+    for (position, tab_id) in self.tab_ids(workspace_id)?.into_iter().enumerate() {
+      self.update_tab_index(&tab_id, position + 1)?;
+    }
+    Ok(())
+  }
+
   /// Create a Tab in a Workspace and return its id.
   fn create_tab(&self, workspace_id: &str, name: Option<&str>) -> Result<String, BackendError> {
     let name_option = name
@@ -363,6 +384,9 @@ impl Backend for ZmuxBackend {
         for tab_id in &automatic_tab_ids {
           self.remove_tab(tab_id)?;
         }
+        // Indexes stay with their Tab when a Tab closes, so the
+        // configured Tabs would otherwise start at index 2.
+        self.reindex_tabs(&workspace_id)?;
       }
 
       Ok(active_tab)

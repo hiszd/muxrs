@@ -219,7 +219,7 @@ impl Validator {
     // initial shell Tab is removed. So this config must produce one
     // "main" Workspace holding exactly Tabs editor/split/runner/shell.
     let script = format!(
-      "for _, session in ipairs(cmd.session.list()) do\n  if session.name == '{}' then\n    local workspaces = cmd.workspace.list({{ session = session.id }})\n    print('WORKSPACES:' .. #workspaces)\n    for _, workspace in ipairs(workspaces) do\n      local tabs = cmd.tab.list({{ workspace = workspace.id }})\n      print('TABS:' .. #tabs)\n      for _, tab in ipairs(tabs) do\n        if tab.name ~= nil and tab.name ~= '' then print('TAB:' .. tab.name) else print('TAB:<unnamed>') end\n      end\n    end\n  end\nend",
+      "for _, session in ipairs(cmd.session.list()) do\n  if session.name == '{}' then\n    local workspaces = cmd.workspace.list({{ session = session.id }})\n    print('WORKSPACES:' .. #workspaces)\n    for _, workspace in ipairs(workspaces) do\n      local tabs = cmd.tab.list({{ workspace = workspace.id }})\n      print('TABS:' .. #tabs)\n      for position, tab in ipairs(tabs) do\n        if tab.name ~= nil and tab.name ~= '' then print('TAB:' .. tab.name .. ':' .. position) else print('TAB:<unnamed>:' .. position) end\n      end\n    end\n  end\nend",
       self.workspace
     );
     let layout = self.run_zmux_script(&script)?;
@@ -237,13 +237,17 @@ impl Validator {
         layout.stdout
       )));
     }
-    for name in ["editor", "split", "runner", "shell"] {
+    for (position, name) in ["editor", "split", "runner", "shell"].iter().enumerate() {
       if !layout
         .stdout
         .lines()
-        .any(|line| line == format!("TAB:{name}"))
+        .any(|line| line == format!("TAB:{name}:{}", position + 1))
       {
-        return Err(failure(format!("expected zmux Tab '{name}', got: {:?}", layout.stdout)));
+        return Err(failure(format!(
+          "expected zmux Tab '{name}' at index {}, got: {:?}",
+          position + 1,
+          layout.stdout
+        )));
       }
     }
 

@@ -308,10 +308,12 @@ single Workspace, and every additional pane in a window becomes a new Tab
 splits. The window's Tab hosts its first pane, and windows declaring no
 panes still get their own (empty shell) Tab. The automatic initial shell
 Tab that zmux spawns with the Workspace is removed once the configured
-Tabs exist, so only configured Tabs remain.
+Tabs exist, so only configured Tabs remain, and their indexes are
+reassigned to start at 1 (a Tab's index stays with it when a Tab closes,
+so removal alone would leave them starting at 2).
 
 **Changes made:**
-- ✅ `src/zmux.rs` - removed per-window `create_workspace`/`configure_workspace`; the sole Workspace is resolved once per Session; per-window `starting_dir` is applied with a `cd` (shell-quoted) inside each of the window's Tabs; focus targets the Tab only; the window Tab is created unconditionally so pane-less windows are not skipped; automatic initial Tab is snapshotted before creation and removed afterwards (only when at least one configured Tab was created)
+- ✅ `src/zmux.rs` - removed per-window `create_workspace`/`configure_workspace`; the sole Workspace is resolved once per Session; per-window `starting_dir` is applied with a `cd` (shell-quoted) inside each of the window's Tabs; focus targets the Tab only; the window Tab is created unconditionally so pane-less windows are not skipped; automatic initial Tab is snapshotted before creation and removed afterwards (only when at least one configured Tab was created), then remaining Tabs are reindexed to 1..N in list order via `cmd.tab.update`
 - ✅ `src/bin/zmux_validate.rs` - validates exactly one Workspace holding exactly Tabs `editor`/`split`/`runner`/`shell` (the last a window with no panes) and no unnamed automatic Tab
 - ✅ `README.md` / AGENTS.md - mapping and Tab-naming semantics updated
 
