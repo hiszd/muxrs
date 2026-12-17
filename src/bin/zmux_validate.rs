@@ -176,7 +176,9 @@ impl Validator {
               runner.display()
             )]
           }]
-        }
+        },
+        // A window without panes must still get its own Tab.
+        { "name": "shell" }
       ]
     });
     fs::write(&self.config, serde_json::to_vec_pretty(&config)?)?;
@@ -213,10 +215,11 @@ impl Validator {
     }
 
     // Windows become Tabs in the Session's single Workspace; panes beyond
-    // the first in a window become additional Tabs. So this config must
-    // produce one "main" Workspace holding Tabs editor/split/runner.
+    // the first in a window become additional Tabs, and the automatic
+    // initial shell Tab is removed. So this config must produce one
+    // "main" Workspace holding exactly Tabs editor/split/runner/shell.
     let script = format!(
-      "for _, session in ipairs(cmd.session.list()) do\n  if session.name == '{}' then\n    local workspaces = cmd.workspace.list({{ session = session.id }})\n    print('WORKSPACES:' .. #workspaces)\n    for _, workspace in ipairs(workspaces) do\n      for _, tab in ipairs(cmd.tab.list({{ workspace = workspace.id }})) do\n        if tab.name ~= nil then print('TAB:' .. tab.name) end\n      end\n    end\n  end\nend",
+      "for _, session in ipairs(cmd.session.list()) do\n  if session.name == '{}' then\n    local workspaces = cmd.workspace.list({{ session = session.id }})\n    print('WORKSPACES:' .. #workspaces)\n    for _, workspace in ipairs(workspaces) do\n      local tabs = cmd.tab.list({{ workspace = workspace.id }})\n      print('TABS:' .. #tabs)\n      for _, tab in ipairs(tabs) do\n        if tab.name ~= nil and tab.name ~= '' then print('TAB:' .. tab.name) else print('TAB:<unnamed>') end\n      end\n    end\n  end\nend",
       self.workspace
     );
     let layout = self.run_zmux_script(&script)?;
@@ -226,7 +229,15 @@ impl Validator {
         layout.stdout
       )));
     }
-    for name in ["editor", "split", "runner"] {
+    if !layout.stdout.lines().any(|line| line == "TABS:4")
+      || layout.stdout.lines().any(|line| line == "TAB:<unnamed>")
+    {
+      return Err(failure(format!(
+        "expected exactly the 4 configured Tabs (automatic Tab removed), got: {:?}",
+        layout.stdout
+      )));
+    }
+    for name in ["editor", "split", "runner", "shell"] {
       if !layout
         .stdout
         .lines()

@@ -12,7 +12,9 @@
 //!
 //! A Workspace has one working directory, so a window's `starting_dir` is
 //! applied with a `cd` inside each Tab belonging to that window instead of
-//! through a per-window Workspace.
+//! through a per-window Workspace. Creating a Session spawns an automatic
+//! initial shell Tab in its Workspace; once the configured Tabs exist, that
+//! automatic Tab is removed so only the configured Tabs remain.
 //!
 //! The backend never links against zmux internals. Every operation is a
 //! `zmux run --string` script with explicit ids printed on stdout using a
@@ -148,6 +150,22 @@ impl ZmuxBackend {
     );
     let output = self.run_script(&source, None, &[])?;
     Ok(parse_values(&output, WORKSPACE_PREFIX))
+  }
+
+  /// List the ids of the Tabs in a Workspace.
+  fn tab_ids(&self, workspace_id: &str) -> Result<Vec<String>, BackendError> {
+    let source = format!(
+      "for _, tab in ipairs(cmd.tab.list({{ workspace = {} }})) do\n  print(\"{TAB_PREFIX}\" .. tab.id)\nend",
+      lua_string(workspace_id)
+    );
+    let output = self.run_script(&source, None, &[])?;
+    Ok(parse_values(&output, TAB_PREFIX))
+  }
+
+  /// Remove a Tab by id.
+  fn remove_tab(&self, tab_id: &str) -> Result<(), BackendError> {
+    let source = format!("cmd.tab.remove({{ id = {} }})", lua_string(tab_id));
+    self.run_script(&source, None, &[]).map(|_| ())
   }
 
   /// Create a Tab in a Workspace and return its id.
@@ -290,16 +308,31 @@ impl Backend for ZmuxBackend {
         .first()
         .cloned()
         .ok_or_else(|| BackendError::ParseError("Session has no initial Workspace".to_owned()))?;
+      // Creating a Session/Workspace spawns an initial shell Tab (a
+      // Workspace cannot be empty). Snapshot it before creating any
+      // configured Tabs so it can be removed once they exist.
+      let automatic_tab_ids = self.tab_ids(&workspace_id)?;
       let mut active_tab = None;
+      let mut created_tabs = 0;
 
       for window in plan.windows.iter() {
         let window_dir = window
           .starting_dir
           .clone()
           .unwrap_or_else(|| starting_dir.clone());
-        for (pane_index, pane) in window.panes.iter().enumerate() {
-          let tab_name = tab_name(window, pane, pane_index);
-          let tab_id = self.create_tab(&workspace_id, Some(&tab_name))?;
+        // Every window gets its own Tab, even when it declares no panes;
+        // the window Tab hosts the first pane.
+        let window_tab_id = self.create_tab(&workspace_id, Some(&window.name))?;
+        created_tabs += 1;
+        for pane_index in 0..window.panes.len().max(1) {
+          let pane = window.panes.get(pane_index);
+          let tab_id = if pane_index == 0 {
+            window_tab_id.clone()
+          } else {
+            let name = tab_name(window, pane, pane_index);
+            created_tabs += 1;
+            self.create_tab(&workspace_id, Some(&name))?
+          };
           if window.starting_dir.is_some() {
             self.send_text(&tab_id, &format!("cd {}\n", shell_quote(&window_dir)))?;
           }
@@ -309,13 +342,26 @@ impl Backend for ZmuxBackend {
           {
             self.send_text(&tab_id, &format!("{pre}\n"))?;
           }
-          for command in &pane.commands {
-            let CommandSpec::Shell(command) = command;
-            self.send_text(&tab_id, &format!("{command}\n"))?;
+          if let Some(pane) = pane {
+            for command in &pane.commands {
+              let CommandSpec::Shell(command) = command;
+              self.send_text(&tab_id, &format!("{command}\n"))?;
+            }
           }
-          if pane.focus || (window.active && pane_index == 0 && active_tab.is_none()) {
+          if pane.is_some_and(|pane| pane.focus)
+            || (window.active && pane_index == 0 && active_tab.is_none())
+          {
             active_tab = Some(tab_id);
           }
+        }
+      }
+
+      // Remove the automatic Tab(s) now that configured Tabs exist; a
+      // Workspace cannot be empty, so only do this when at least one
+      // configured Tab was created.
+      if created_tabs > 0 {
+        for tab_id in &automatic_tab_ids {
+          self.remove_tab(tab_id)?;
         }
       }
 
@@ -377,11 +423,11 @@ fn lua_string(value: &str) -> String {
 /// The first pane lives in the window's own Tab, so that Tab takes the
 /// window name. Every further pane gets a new Tab under its pane name, or
 /// `<window>-<n>` when the pane is unnamed.
-fn tab_name(window: &WindowPlan, pane: &PanePlan, pane_index: usize) -> String {
+fn tab_name(window: &WindowPlan, pane: Option<&PanePlan>, pane_index: usize) -> String {
   if pane_index == 0 {
     window.name.clone()
-  } else if let Some(name) = &pane.name {
-    name.clone()
+  } else if let Some(name) = pane.and_then(|pane| pane.name.clone()) {
+    name
   } else {
     format!("{}-{}", window.name, pane_index + 1)
   }
@@ -483,9 +529,10 @@ mod tests {
   #[test]
   fn tab_name_is_window_for_first_pane_and_pane_for_later_panes() {
     let window = window("editor");
-    assert_eq!(tab_name(&window, &pane(Some("root")), 0), "editor");
-    assert_eq!(tab_name(&window, &pane(Some("split")), 1), "split");
-    assert_eq!(tab_name(&window, &pane(None), 2), "editor-3");
+    assert_eq!(tab_name(&window, Some(&pane(Some("root"))), 0), "editor");
+    assert_eq!(tab_name(&window, Some(&pane(Some("split"))), 1), "split");
+    assert_eq!(tab_name(&window, Some(&pane(None)), 2), "editor-3");
+    assert_eq!(tab_name(&window, None, 0), "editor");
   }
 
   #[test]
