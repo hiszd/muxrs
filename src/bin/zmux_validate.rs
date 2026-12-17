@@ -99,7 +99,7 @@ impl Validator {
     self.run_muxrs("reuse")?;
     self.validate_layout()?;
     self.validate_environment()?;
-    println!("✓ Session, Workspaces, Tabs, names, and commands");
+    println!("✓ Session, single Workspace, window/pane Tabs, and commands");
 
     self.run_muxrs("reuse")?;
     self.validate_reuse()?;
@@ -212,14 +212,27 @@ impl Validator {
       return Err(failure("created Session was not returned by zmux list"));
     }
 
+    // Windows become Tabs in the Session's single Workspace; panes beyond
+    // the first in a window become additional Tabs. So this config must
+    // produce one "main" Workspace holding Tabs editor/split/runner.
     let script = format!(
-      "for _, session in ipairs(cmd.session.list()) do\n  if session.name == '{}' then\n    for _, workspace in ipairs(cmd.workspace.list({{ session = session.id }})) do\n      print(workspace.name)\n    end\n  end\nend",
+      "for _, session in ipairs(cmd.session.list()) do\n  if session.name == '{}' then\n    local workspaces = cmd.workspace.list({{ session = session.id }})\n    print('WORKSPACES:' .. #workspaces)\n    for _, workspace in ipairs(workspaces) do\n      for _, tab in ipairs(cmd.tab.list({{ workspace = workspace.id }})) do\n        if tab.name ~= nil then print('TAB:' .. tab.name) end\n      end\n    end\n  end\nend",
       self.workspace
     );
-    let workspaces = self.run_zmux_script(&script)?;
-    for name in ["editor", "runner"] {
-      if !workspaces.stdout.lines().any(|line| line == name) {
-        return Err(failure(format!("expected zmux Workspace '{name}'")));
+    let layout = self.run_zmux_script(&script)?;
+    if !layout.stdout.lines().any(|line| line == "WORKSPACES:1") {
+      return Err(failure(format!(
+        "expected exactly one zmux Workspace, got: {:?}",
+        layout.stdout
+      )));
+    }
+    for name in ["editor", "split", "runner"] {
+      if !layout
+        .stdout
+        .lines()
+        .any(|line| line == format!("TAB:{name}"))
+      {
+        return Err(failure(format!("expected zmux Tab '{name}', got: {:?}", layout.stdout)));
       }
     }
 

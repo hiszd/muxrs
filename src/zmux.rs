@@ -2,9 +2,17 @@
 //!
 //! Implements [`Backend`](crate::backend::Backend) for zmux through its CLI.
 //!
-//! zmux's model maps onto muxrs as session -> Session, window -> Workspace,
-//! and pane -> Tab. A zmux Tab owns the PTY that a tmux pane would own, so
-//! pane commands are delivered with `cmd.tab.send` on the Tab identifier.
+//! zmux's model maps onto muxrs as session -> Session, window -> Tab, and
+//! each additional pane in a window -> a new Tab. Every window Tab lives in
+//! the Session's single Workspace: muxrs windows never create zmux
+//! Workspaces. A zmux Tab owns the PTY that a tmux pane would own, so pane
+//! commands are delivered with `cmd.tab.send` on the Tab identifier. The
+//! window's Tab hosts its first pane; further panes get their own Tabs
+//! because zmux has no splits.
+//!
+//! A Workspace has one working directory, so a window's `starting_dir` is
+//! applied with a `cd` inside each Tab belonging to that window instead of
+//! through a per-window Workspace.
 //!
 //! The backend never links against zmux internals. Every operation is a
 //! `zmux run --string` script with explicit ids printed on stdout using a
@@ -27,6 +35,8 @@ use crate::backend::{
   BackendError,
   CommandSpec,
   ExistingWorkspacePolicy,
+  PanePlan,
+  WindowPlan,
   WorkspaceHandle,
   WorkspacePlan,
   prompt_for_replacement,
@@ -122,13 +132,8 @@ impl ZmuxBackend {
     plan: &WorkspacePlan,
     working_directory: &str,
   ) -> Result<String, BackendError> {
-    let workspace_option = plan
-      .windows
-      .first()
-      .map(|window| format!("workspace_name = {},", lua_string(&window.name)))
-      .unwrap_or_default();
     let source = format!(
-      "local id\ncmd.session.create({{ name = {}, {workspace_option} callback = function(value) id = value end }})\nif id == nil then error(\"session was not created\") end\nprint(\"{SESSION_PREFIX}\" .. id)",
+      "local id\ncmd.session.create({{ name = {}, workspace_name = \"main\", callback = function(value) id = value end }})\nif id == nil then error(\"session was not created\") end\nprint(\"{SESSION_PREFIX}\" .. id)",
       lua_string(&plan.name)
     );
     let output = self.run_script(&source, Some(working_directory), &plan.environment)?;
@@ -143,39 +148,6 @@ impl ZmuxBackend {
     );
     let output = self.run_script(&source, None, &[])?;
     Ok(parse_values(&output, WORKSPACE_PREFIX))
-  }
-
-  /// Create a Workspace and return its id.
-  fn create_workspace(
-    &self,
-    session_id: &str,
-    name: &str,
-    working_directory: &str,
-  ) -> Result<String, BackendError> {
-    let source = format!(
-      "local id\ncmd.workspace.create({{ session = {}, name = {}, working_directory = {}, callback = function(value) id = value end }})\nif id == nil then error(\"workspace was not created\") end\nprint(\"{WORKSPACE_PREFIX}\" .. id)",
-      lua_string(session_id),
-      lua_string(name),
-      lua_string(working_directory)
-    );
-    let output = self.run_script(&source, None, &[])?;
-    require_one(&output, WORKSPACE_PREFIX, "Workspace")
-  }
-
-  /// Rename the initial Workspace and set its working directory.
-  fn configure_workspace(
-    &self,
-    id: &str,
-    name: &str,
-    working_directory: &str,
-  ) -> Result<(), BackendError> {
-    let source = format!(
-      "cmd.workspace.update({{ id = {}, name = {}, working_directory = {} }})",
-      lua_string(id),
-      lua_string(name),
-      lua_string(working_directory)
-    );
-    self.run_script(&source, None, &[]).map(|_| ())
   }
 
   /// Create a Tab in a Workspace and return its id.
@@ -206,18 +178,12 @@ impl ZmuxBackend {
     Ok(())
   }
 
-  /// Focus the selected Workspace and Tab.
-  fn focus(&self, workspace_id: Option<&str>, tab_id: Option<&str>) -> Result<(), BackendError> {
-    let mut source = String::new();
-    if let Some(workspace_id) = workspace_id {
-      source.push_str(&format!("cmd.workspace.focus({{ id = {} }})\n", lua_string(workspace_id)));
-    }
-    if let Some(tab_id) = tab_id {
-      source.push_str(&format!("cmd.tab.focus({{ id = {} }})", lua_string(tab_id)));
-    }
-    if source.is_empty() {
+  /// Focus the selected Tab. Focusing a Tab also selects its Workspace.
+  fn focus(&self, tab_id: Option<&str>) -> Result<(), BackendError> {
+    let Some(tab_id) = tab_id else {
       return Ok(());
-    }
+    };
+    let source = format!("cmd.tab.focus({{ id = {} }})", lua_string(tab_id));
     self.run_script(&source, None, &[]).map(|_| ())
   }
 
@@ -316,31 +282,27 @@ impl Backend for ZmuxBackend {
       },
     };
 
-    let configuration = (|| -> Result<(Option<String>, Option<String>), BackendError> {
-      let mut active_workspace = None;
+    let configuration = (|| -> Result<Option<String>, BackendError> {
+      // Windows become Tabs in the Session's single Workspace; they never
+      // create additional Workspaces.
+      let workspace_id = self
+        .workspace_ids(&session_id)?
+        .first()
+        .cloned()
+        .ok_or_else(|| BackendError::ParseError("Session has no initial Workspace".to_owned()))?;
       let mut active_tab = None;
 
-      for (index, window) in plan.windows.iter().enumerate() {
+      for window in plan.windows.iter() {
         let window_dir = window
           .starting_dir
           .clone()
           .unwrap_or_else(|| starting_dir.clone());
-        let workspace_id = if index == 0 {
-          let id = self
-            .workspace_ids(&session_id)?
-            .first()
-            .cloned()
-            .ok_or_else(|| {
-              BackendError::ParseError("Session has no initial Workspace".to_owned())
-            })?;
-          self.configure_workspace(&id, &window.name, &window_dir)?;
-          id
-        } else {
-          self.create_workspace(&session_id, &window.name, &window_dir)?
-        };
-
-        for pane in window.panes.iter() {
-          let tab_id = self.create_tab(&workspace_id, pane.name.as_deref())?;
+        for (pane_index, pane) in window.panes.iter().enumerate() {
+          let tab_name = tab_name(window, pane, pane_index);
+          let tab_id = self.create_tab(&workspace_id, Some(&tab_name))?;
+          if window.starting_dir.is_some() {
+            self.send_text(&tab_id, &format!("cd {}\n", shell_quote(&window_dir)))?;
+          }
           for pre in [&plan.command_before, &window.command_before]
             .into_iter()
             .flatten()
@@ -351,20 +313,16 @@ impl Backend for ZmuxBackend {
             let CommandSpec::Shell(command) = command;
             self.send_text(&tab_id, &format!("{command}\n"))?;
           }
-          if pane.focus {
+          if pane.focus || (window.active && pane_index == 0 && active_tab.is_none()) {
             active_tab = Some(tab_id);
           }
         }
-
-        if window.active {
-          active_workspace = Some(workspace_id);
-        }
       }
 
-      Ok((active_workspace, active_tab))
+      Ok(active_tab)
     })();
 
-    let (workspace_id, tab_id) = match configuration {
+    let tab_id = match configuration {
       Ok(selection) => selection,
       Err(error) => {
         let cleanup = self.remove_session(&session_id);
@@ -377,7 +335,7 @@ impl Backend for ZmuxBackend {
       }
     };
 
-    self.focus(workspace_id.as_deref(), tab_id.as_deref())?;
+    self.focus(tab_id.as_deref())?;
     Ok(ApplyOutcome::Created(WorkspaceHandle {
       id: plan.name.clone(),
     }))
@@ -413,6 +371,24 @@ fn lua_string(value: &str) -> String {
   escaped.push('"');
   escaped
 }
+
+/// Name the Tab hosting a pane.
+///
+/// The first pane lives in the window's own Tab, so that Tab takes the
+/// window name. Every further pane gets a new Tab under its pane name, or
+/// `<window>-<n>` when the pane is unnamed.
+fn tab_name(window: &WindowPlan, pane: &PanePlan, pane_index: usize) -> String {
+  if pane_index == 0 {
+    window.name.clone()
+  } else if let Some(name) = &pane.name {
+    name.clone()
+  } else {
+    format!("{}-{}", window.name, pane_index + 1)
+  }
+}
+
+/// Quote a path for use in a shell `cd` command sent to a Tab.
+fn shell_quote(value: &str) -> String { format!("'{}'", value.replace('\'', "'\\''")) }
 
 /// Extract values printed with a known prefix from command output.
 fn parse_values(output: &Output, prefix: &str) -> Vec<String> {
@@ -477,6 +453,45 @@ mod tests {
       stderr: Vec::new(),
     };
     assert_eq!(parse_values(&output, SESSION_PREFIX), vec!["7"]);
+  }
+
+  fn pane(name: Option<&str>) -> PanePlan {
+    PanePlan {
+      name: name.map(str::to_owned),
+      commands: Vec::new(),
+      split: None,
+      starting_dir: None,
+      env: Vec::new(),
+      focus: false,
+      environment: Vec::new(),
+    }
+  }
+
+  fn window(name: &str) -> WindowPlan {
+    WindowPlan {
+      name: name.to_owned(),
+      index: None,
+      starting_dir: None,
+      panes: Vec::new(),
+      active: false,
+      layout: None,
+      command_before: None,
+      environment: Vec::new(),
+    }
+  }
+
+  #[test]
+  fn tab_name_is_window_for_first_pane_and_pane_for_later_panes() {
+    let window = window("editor");
+    assert_eq!(tab_name(&window, &pane(Some("root")), 0), "editor");
+    assert_eq!(tab_name(&window, &pane(Some("split")), 1), "split");
+    assert_eq!(tab_name(&window, &pane(None), 2), "editor-3");
+  }
+
+  #[test]
+  fn shell_quote_wraps_and_escapes_paths() {
+    assert_eq!(shell_quote("/tmp/my dir"), "'/tmp/my dir'");
+    assert_eq!(shell_quote("/tmp/it's"), "'/tmp/it'\\''s'");
   }
 
   #[test]

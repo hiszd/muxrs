@@ -118,8 +118,10 @@ configuration. The precedence is:
 Backend names are case-insensitive. The selected backend executable must be
 installed and available in `PATH`. muxrs maps a session to a Herdr workspace, a
 window to a Herdr tab, and a pane to a Herdr pane. For zmux it maps a session to
-a Session, a window to a Workspace, and a pane to a Tab; a zmux Tab owns the
-PTY that a tmux pane would own.
+a Session, a window to a Tab, and each additional pane in a window to a new
+Tab; every such Tab lives in the Session's single Workspace, so muxrs windows
+never create zmux Workspaces. A zmux Tab owns the PTY that a tmux pane would
+own, and the window's Tab hosts its first pane because zmux has no splits.
 
 `--no-attach` is independent of `--if-exists`: it creates or reuses the
 workspace without launching the backend client. The supported policies are
@@ -134,7 +136,8 @@ the session exists.
 
 For zmux, `--socket NAME` (or `MUXRS_ZMUX_SOCKET`) selects an independent Server
 instance. The same instance is used for creation and attachment. Window
-working directories are applied to zmux Workspaces. Features zmux cannot
+working directories are applied with a `cd` inside each Tab of the window,
+since the single Workspace has only one working directory. Features zmux cannot
 represent — layouts, explicit pane split direction, per-pane working
 directories, window/pane environment overrides, and explicit window indices —
 are logged and printed to the terminal, then skipped. Named panes are supported
@@ -259,7 +262,7 @@ A project can opt back into tmux and reuse existing workspaces with its local
 
 **PaneSchema:**
 
-- `name` (optional): Pane name. zmux uses it as the Tab name; tmux and Herdr reject named panes
+- `name` (optional): Pane name. zmux uses it as the Tab name for panes beyond the first in a window (the first pane's Tab is named after the window); tmux and Herdr reject named panes
 - `command` (optional): Array of commands to execute sequentially in the pane (e.g., `["nvim"]` or `["npm install", "npm run dev"]`)
 - `is_vertical_split` (optional): If true, split vertically; otherwise horizontal
 - `starting_dir` (optional): Working directory for this pane
@@ -533,7 +536,9 @@ than silently ignored.
 
 ## zmux-specific pane configuration
 
-zmux uses Tab names for panes and sends startup commands with `cmd.tab.send`:
+Each window becomes a Tab named after the window, hosting its first pane; every
+further pane in the window becomes its own Tab. zmux sends startup commands
+with `cmd.tab.send`:
 
 ```json
 {
@@ -552,11 +557,12 @@ zmux uses Tab names for panes and sends startup commands with `cmd.tab.send`:
 }
 ```
 
-Only panes with `name` receive a custom Tab name; unnamed Tabs let zmux show
-the foreground process name or index. Window `starting_dir` is applied to the
-zmux Workspace. Layouts, explicit pane split direction, per-pane working
-directories, and window/pane environment overrides are reported on
-stdout/stderr and skipped.
+The window Tab always takes the window name, so a first pane's `name` is
+superseded there; panes beyond the first receive a custom Tab name from their
+`name`, or `<window>-<n>` when unnamed. Window `starting_dir` is applied with
+a `cd` inside each of the window's Tabs. Layouts, explicit pane split
+direction, per-pane working directories, and window/pane environment
+overrides are reported on stdout/stderr and skipped.
 
 ---
 
