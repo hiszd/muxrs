@@ -601,6 +601,7 @@ mod tests {
     schema::WindowSchema {
       name: name.to_string(),
       starting_dir: None,
+      workspace: None,
       focus: None,
       index: idx,
       layout: None,
@@ -705,6 +706,7 @@ mod tests {
       windows: vec![schema::WindowSchema {
         name: "test".into(),
         starting_dir: None,
+        workspace: None,
         focus: None,
         index: None,
         layout: None,
@@ -721,6 +723,7 @@ mod tests {
         }]),
       }],
       backend: None,
+      zmux: None,
     };
     let args = crate::Args {
       no_git: false,
@@ -832,6 +835,7 @@ mod tests {
       },
       windows: vec![],
       backend: None,
+      zmux: None,
     };
     let args = crate::Args {
       no_git: false,
@@ -1007,6 +1011,7 @@ mod tests {
       },
       windows: vec![],
       backend: None,
+      zmux: None,
     };
     let args = crate::Args {
       no_git: false,
@@ -1123,6 +1128,7 @@ mod tests {
       },
       windows: vec![],
       backend: None,
+      zmux: None,
     };
     let args = crate::Args {
       no_git: false,

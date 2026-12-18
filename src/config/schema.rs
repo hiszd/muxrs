@@ -47,6 +47,9 @@ pub struct ConfigSchema {
   /// variable substitution (e.g. `%selected_directory%`).
   #[serde(default)]
   pub before_script: Option<String>,
+  /// zmux-specific options. Ignored by every other backend.
+  #[serde(default)]
+  pub zmux: Option<ZmuxConfigSchema>,
 }
 
 /// Global settings that cascade into local configurations.
@@ -78,6 +81,7 @@ impl ConfigSchema {
       backend: None,
       if_exists: None,
       before_script: None,
+      zmux: None,
     }
   }
 }
@@ -88,6 +92,7 @@ impl Default for ConfigSchema {
       before_script: None,
       backend: None,
       if_exists: None,
+      zmux: None,
       session: SessionSchema {
         name: "%selected_directory_short%".to_string(),
         starting_dir: Some("%selected_directory%".to_string()),
@@ -98,6 +103,7 @@ impl Default for ConfigSchema {
         WindowSchema {
           name: "nvim".to_string(),
           starting_dir: None,
+          workspace: None,
           focus: Some(true),
           index: None,
           layout: None,
@@ -116,6 +122,7 @@ impl Default for ConfigSchema {
         WindowSchema {
           name: "terminal".to_string(),
           starting_dir: None,
+          workspace: None,
           focus: None,
           index: None,
           layout: None,
@@ -157,6 +164,12 @@ pub struct WindowSchema {
   pub name: String,
   /// Starting directory for this window. Falls back to the session directory.
   pub starting_dir: Option<String>,
+  /// Name of the zmux Workspace this window's Tabs belong to.
+  ///
+  /// References an entry in `zmux.workspaces`. Windows without a reference
+  /// belong to the first declared zmux Workspace. Ignored by other backends.
+  #[serde(default)]
+  pub workspace: Option<String>,
   /// If true, select this window after the workspace is created.
   ///
   /// Also accepts the legacy key `set_active` for backward compatibility.
@@ -207,4 +220,38 @@ pub struct PaneSchema {
   /// Overrides session- and window-level variables with the same key.
   #[serde(default)]
   pub environment: Option<HashMap<String, String>>,
+}
+
+/// zmux-specific configuration.
+///
+/// Only the zmux backend reads this block; every other backend ignores it.
+#[derive(JsonSchema, Serialize, Deserialize, Debug, Clone, Default)]
+#[serde(default)]
+pub struct ZmuxConfigSchema {
+  /// Workspaces to create in the Session, in creation order.
+  ///
+  /// The first entry is the default Workspace: windows without a
+  /// `workspace` reference belong to it, and attachment lands on it unless
+  /// an explicit focus overrides it. Declared Workspaces are created even
+  /// when no window references them.
+  pub workspaces: Vec<ZmuxWorkspaceSchema>,
+}
+
+/// A zmux Workspace within a Session.
+#[derive(JsonSchema, Serialize, Deserialize, Debug, Clone)]
+pub struct ZmuxWorkspaceSchema {
+  /// Name of the Workspace. Windows reference it via `workspace`.
+  pub name: String,
+  /// Starting directory for new Tabs in this Workspace.
+  ///
+  /// Falls back to the session directory. A window or pane `starting_dir`
+  /// is still applied with a `cd` inside its Tab on top of this baseline.
+  #[serde(default)]
+  pub starting_dir: Option<String>,
+  /// If true, focus this Workspace (its first Tab) after creation.
+  ///
+  /// Also accepts the legacy key `focus` for consistency with windows.
+  /// The last explicit focus in the config wins.
+  #[serde(default, alias = "focus")]
+  pub set_active: Option<bool>,
 }

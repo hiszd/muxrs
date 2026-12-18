@@ -49,10 +49,22 @@ pub struct PanePlan {
   pub environment: Vec<(String, String)>,
 }
 
+/// A zmux Workspace within a Session (zmux backend only).
+#[derive(Debug, Clone)]
+pub struct ZmuxWorkspacePlan {
+  pub name: String,
+  /// Starting directory for new Tabs; falls back to the session directory.
+  pub starting_dir: Option<String>,
+  /// Whether this Workspace should be focused after creation.
+  pub set_active: bool,
+}
+
 /// A window (or tab) within a workspace.
 #[derive(Debug, Clone)]
 pub struct WindowPlan {
   pub name: String,
+  /// Name of the zmux Workspace this window belongs to (zmux backend only).
+  pub workspace: Option<String>,
   /// Explicit window index; unsupported by backends without that capability.
   pub index: Option<usize>,
   pub starting_dir: Option<String>,
@@ -80,6 +92,8 @@ pub struct WorkspacePlan {
   pub command_before: Option<String>,
   /// Session-level environment variables.
   pub environment: Vec<(String, String)>,
+  /// zmux Workspaces to create, in creation order (zmux backend only).
+  pub zmux_workspaces: Vec<ZmuxWorkspacePlan>,
 }
 
 fn sorted_env(env: &Option<std::collections::HashMap<String, String>>) -> Vec<(String, String)> {
@@ -96,6 +110,7 @@ impl WorkspacePlan {
       .iter()
       .map(|w| WindowPlan {
         name: w.name.clone(),
+        workspace: w.workspace.clone(),
         index: w.index,
         starting_dir: w.starting_dir.clone(),
         active: w.focus.unwrap_or(false),
@@ -140,6 +155,21 @@ impl WorkspacePlan {
       before_script: config.before_script.clone(),
       command_before: config.session.command_before.clone(),
       environment: sorted_env(&config.session.environment),
+      zmux_workspaces: config
+        .zmux
+        .as_ref()
+        .map(|zmux| {
+          zmux
+            .workspaces
+            .iter()
+            .map(|w| ZmuxWorkspacePlan {
+              name: w.name.clone(),
+              starting_dir: w.starting_dir.clone(),
+              set_active: w.set_active.unwrap_or(false),
+            })
+            .collect()
+        })
+        .unwrap_or_default(),
     }
   }
 
@@ -710,10 +740,12 @@ mod tests {
       backend: None,
       if_exists: None,
       before_script: None,
+      zmux: None,
       windows: vec![
         WindowSchema {
           name: "editor".into(),
           starting_dir: None,
+          workspace: None,
           focus: Some(true),
           index: None,
           layout: None,
@@ -732,6 +764,7 @@ mod tests {
         WindowSchema {
           name: "term".into(),
           starting_dir: Some("/tmp/proj/b".into()),
+          workspace: None,
           focus: None,
           index: None,
           layout: None,
@@ -751,6 +784,27 @@ mod tests {
     assert!(plan.windows[0].active);
     assert_eq!(plan.windows[0].panes[0].commands, vec![CommandSpec::Shell("nvim".into())]);
     assert_eq!(plan.windows[1].starting_dir.as_deref(), Some("/tmp/proj/b"));
+  }
+
+  #[test]
+  fn plan_carries_zmux_workspaces_and_window_references() {
+    let mut config = sample_config();
+    config.zmux = Some(crate::config::schema::ZmuxConfigSchema {
+      workspaces: vec![crate::config::schema::ZmuxWorkspaceSchema {
+        name: "work".into(),
+        starting_dir: Some("/tmp/proj/work".into()),
+        set_active: Some(true),
+      }],
+    });
+    config.windows[0].workspace = Some("work".into());
+
+    let plan = WorkspacePlan::from_config(&config);
+    assert_eq!(plan.zmux_workspaces.len(), 1);
+    assert_eq!(plan.zmux_workspaces[0].name, "work");
+    assert_eq!(plan.zmux_workspaces[0].starting_dir.as_deref(), Some("/tmp/proj/work"));
+    assert!(plan.zmux_workspaces[0].set_active);
+    assert_eq!(plan.windows[0].workspace.as_deref(), Some("work"));
+    assert_eq!(plan.windows[1].workspace, None);
   }
 
   #[test]
@@ -989,7 +1043,7 @@ mod tests {
         .any(|detail| detail.contains("windows[1] (\"term\").starting_dir"))
     );
     assert!(
-      details
+      !details
         .iter()
         .any(|detail| detail.contains("windows[0] (\"editor\").panes[0].starting_dir"))
     );

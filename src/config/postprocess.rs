@@ -36,6 +36,8 @@ use super::schema::{
   PaneSchema,
   SessionSchema,
   WindowSchema,
+  ZmuxConfigSchema,
+  ZmuxWorkspaceSchema,
 };
 
 #[allow(dead_code)]
@@ -147,6 +149,13 @@ pub fn extrapolate(
         .map(|w| {
           Ok(WindowSchema {
             name: sanitize_name(&process(w.name.clone(), args.clone())?),
+            workspace: w
+              .workspace
+              .as_ref()
+              .map(|name| {
+                process(name.clone(), args.clone()).map(|processed| sanitize_name(&processed))
+              })
+              .transpose()?,
             starting_dir: {
               w.starting_dir
                 .as_ref()
@@ -224,6 +233,29 @@ pub fn extrapolate(
     },
     backend: config.backend.clone(),
     if_exists: config.if_exists.clone(),
+    zmux: config
+      .zmux
+      .as_ref()
+      .map(|zmux| {
+        Ok::<_, ExtrapolationError>(ZmuxConfigSchema {
+          workspaces: zmux
+            .workspaces
+            .iter()
+            .map(|w| {
+              Ok::<_, ExtrapolationError>(ZmuxWorkspaceSchema {
+                name: sanitize_name(&process(w.name.clone(), args.clone())?),
+                starting_dir: w
+                  .starting_dir
+                  .as_ref()
+                  .map(|s| process(s.clone(), args.clone()).map(|p| super::utils::resolve_path(&p)))
+                  .transpose()?,
+                set_active: w.set_active,
+              })
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+        })
+      })
+      .transpose()?,
   })
 }
 
@@ -389,6 +421,7 @@ mod tests {
       },
       windows: Vec::new(),
       backend: None,
+      zmux: None,
     };
     let processed = extrapolate(config, args("/tmp")).unwrap();
     assert_eq!(processed.session.starting_dir.as_deref(), Some("/tmp"));
@@ -412,6 +445,7 @@ mod tests {
       windows: vec![WindowSchema {
         name: "tests".to_string(),
         starting_dir: None,
+        workspace: None,
         focus: None,
         index: None,
         layout: None,
@@ -428,6 +462,7 @@ mod tests {
         }]),
       }],
       backend: None,
+      zmux: None,
     };
 
     let processed = extrapolate(config, args("/tmp/project")).unwrap();
@@ -435,5 +470,44 @@ mod tests {
     assert_eq!(pane.command.as_deref(), Some(&["cd /tmp/project".to_string()][..]));
     assert_eq!(pane.starting_dir.as_deref(), Some("/tmp/project/tests"));
     assert_eq!(pane.env.as_ref().unwrap()["PROJECT_DIR"], "/tmp/project");
+  }
+
+  #[test]
+  fn zmux_fields_are_extrapolated_and_sanitized() {
+    let config = ConfigSchema {
+      before_script: None,
+      if_exists: None,
+      session: SessionSchema {
+        name: "project".to_string(),
+        starting_dir: Some("/tmp".to_string()),
+        command_before: None,
+        environment: None,
+      },
+      windows: vec![WindowSchema {
+        name: "tests".to_string(),
+        starting_dir: None,
+        workspace: Some("my.ws".to_string()),
+        focus: None,
+        index: None,
+        layout: None,
+        command_before: None,
+        environment: None,
+        panes: None,
+      }],
+      backend: Some("zmux".to_string()),
+      zmux: Some(ZmuxConfigSchema {
+        workspaces: vec![ZmuxWorkspaceSchema {
+          name: "my.ws".to_string(),
+          starting_dir: Some("%selected_directory%/work".to_string()),
+          set_active: Some(true),
+        }],
+      }),
+    };
+    let processed = extrapolate(config, args("/tmp/project")).unwrap();
+    let workspace = &processed.zmux.as_ref().unwrap().workspaces[0];
+    assert_eq!(workspace.name, "my_ws");
+    assert_eq!(workspace.starting_dir.as_deref(), Some("/tmp/project/work"));
+    assert_eq!(workspace.set_active, Some(true));
+    assert_eq!(processed.windows[0].workspace.as_deref(), Some("my_ws"));
   }
 }

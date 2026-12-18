@@ -317,6 +317,20 @@ so removal alone would leave them starting at 2).
 - ✅ `src/bin/zmux_validate.rs` - validates exactly one Workspace holding exactly Tabs `editor`/`split`/`runner`/`shell` (the last a window with no panes) and no unnamed automatic Tab
 - ✅ `README.md` / AGENTS.md - mapping and Tab-naming semantics updated
 
+### 17. ✅ Add zmux Multiple Workspaces and Per-Tab Environment Injection
+
+Gave zmux a native multi-Workspace model and per-Tab env injection instead of forcing everything into one Workspace.
+
+**Changes made:**
+- ✅ `src/config/schema.rs` - top-level `zmux.workspaces` registry (`name`, `starting_dir`, `set_active` mirroring windows) and per-window `workspace` reference; ignored by non-zmux backends
+- ✅ `src/config/postprocess.rs` - variable extrapolation and name sanitization for workspace names, references, and workspace directories
+- ✅ `src/backend.rs` - `ZmuxWorkspacePlan` and `WindowPlan.workspace` carried through `WorkspacePlan`; zmux now reports per-pane working directories, per-pane environment, and scoped environment as supported
+- ✅ `src/zmux.rs` - first declared Workspace (or `main` when none declared) is the default: the automatic Workspace is renamed and re-directory-ed in place and unreferenced windows land there; undeclared references auto-create with the session directory and log to the terminal; declared-but-unreferenced Workspaces are still created; per-Workspace automatic Tab removal and reindexing; Tab env injected at creation with session < window < pane precedence; per-Tab `starting_dir` applied via `cd` on top of the Workspace directory; focus is the last explicit `set_active`/`focus` (workspace/window/pane) or the first Tab of the first Workspace
+- ✅ `src/bin/zmux_validate.rs` - validates two Workspaces (`work` with `editor`/`split`/`shell`, `extra` with `runner`), no automatic Tabs, and session+window<pane env precedence via marker files
+- ✅ `README.md` / `muxrs-schema.json` / AGENTS.md - documentation and regenerated schema
+
+Verification: `cargo fmt`, `cargo clippy --all-targets --all-features`, and `cargo test` (88 tests) pass; `zmux_validate` passes live against a dedicated zmux Server; tmux end-to-end run confirms `zmux.*` fields are ignored.
+
 ## Future Tasks (Not Immediately Implemented)
 
 ### Simplifying Config Resolution

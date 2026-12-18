@@ -487,6 +487,7 @@ fn window_schema(w: &WindowPlan) -> WindowSchema {
   WindowSchema {
     name: w.name.clone(),
     starting_dir: w.starting_dir.clone(),
+    workspace: None,
     focus: Some(w.active),
     index: w.index,
     layout: w.layout.clone(),

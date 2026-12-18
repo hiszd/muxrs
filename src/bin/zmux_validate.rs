@@ -99,7 +99,7 @@ impl Validator {
     self.run_muxrs("reuse")?;
     self.validate_layout()?;
     self.validate_environment()?;
-    println!("✓ Session, single Workspace, window/pane Tabs, and commands");
+    println!("✓ Session, multiple Workspaces, window/pane Tabs, and commands");
 
     self.run_muxrs("reuse")?;
     self.validate_reuse()?;
@@ -152,9 +152,16 @@ impl Validator {
         "starting_dir": self.project,
         "environment": { "MUXRS_ZMUX_VALIDATION_ENV": "present" }
       },
+      "zmux": {
+        "workspaces": [
+          { "name": "work", "starting_dir": self.project },
+          { "name": "extra", "starting_dir": self.project }
+        ]
+      },
       "windows": [
         {
           "name": "editor",
+          "workspace": "work",
           "panes": [
             {
               "name": "root",
@@ -168,11 +175,14 @@ impl Validator {
         },
         {
           "name": "runner",
+          "workspace": "extra",
           "set_active": true,
+          "environment": { "MUXRS_ZMUX_TAB_ENV": "window" },
           "panes": [{
             "name": "runner",
+            "env": { "MUXRS_ZMUX_TAB_ENV": "tab" },
             "command": [format!(
-              "printf 'runner:%s\\n' \"$MUXRS_ZMUX_VALIDATION_ENV\" >> {}",
+              "echo \"runner:$MUXRS_ZMUX_VALIDATION_ENV:$MUXRS_ZMUX_TAB_ENV\" >> {}",
               runner.display()
             )]
           }]
@@ -214,52 +224,58 @@ impl Validator {
       return Err(failure("created Session was not returned by zmux list"));
     }
 
-    // Windows become Tabs in the Session's single Workspace; panes beyond
-    // the first in a window become additional Tabs, and the automatic
-    // initial shell Tab is removed. So this config must produce one
-    // "main" Workspace holding exactly Tabs editor/split/runner/shell.
+    // Windows become Tabs in their referenced Workspace; panes beyond the
+    // first in a window become additional Tabs, and the automatic initial
+    // shell Tab is removed per Workspace. So this config must produce two
+    // Workspaces: "work" with Tabs editor/split/shell (shell is
+    // unreferenced and lands in the first Workspace) and "extra" with the
+    // runner Tab.
     let script = format!(
-      "for _, session in ipairs(cmd.session.list()) do\n  if session.name == '{}' then\n    local workspaces = cmd.workspace.list({{ session = session.id }})\n    print('WORKSPACES:' .. #workspaces)\n    for _, workspace in ipairs(workspaces) do\n      local tabs = cmd.tab.list({{ workspace = workspace.id }})\n      print('TABS:' .. #tabs)\n      for position, tab in ipairs(tabs) do\n        if tab.name ~= nil and tab.name ~= '' then print('TAB:' .. tab.name .. ':' .. position) else print('TAB:<unnamed>:' .. position) end\n      end\n    end\n  end\nend",
+      "for _, session in ipairs(cmd.session.list()) do\n  if session.name == '{}' then\n    local workspaces = cmd.workspace.list({{ session = session.id }})\n    print('WORKSPACES:' .. #workspaces)\n    for _, workspace in ipairs(workspaces) do\n      print('WORKSPACE:' .. workspace.name)\n      local tabs = cmd.tab.list({{ workspace = workspace.id }})\n      print('TABS:' .. #tabs)\n      for position, tab in ipairs(tabs) do\n        if tab.name ~= nil and tab.name ~= '' then print('TAB:' .. tab.name .. ':' .. position) else print('TAB:<unnamed>:' .. position) end\n      end\n    end\n  end\nend",
       self.workspace
     );
     let layout = self.run_zmux_script(&script)?;
-    if !layout.stdout.lines().any(|line| line == "WORKSPACES:1") {
+    if !layout.stdout.lines().any(|line| line == "WORKSPACES:2") {
       return Err(failure(format!(
-        "expected exactly one zmux Workspace, got: {:?}",
+        "expected exactly two zmux Workspaces, got: {:?}",
         layout.stdout
       )));
     }
-    if !layout.stdout.lines().any(|line| line == "TABS:4")
-      || layout.stdout.lines().any(|line| line == "TAB:<unnamed>")
-    {
+    if layout.stdout.lines().any(|line| line == "TAB:<unnamed>") {
       return Err(failure(format!(
-        "expected exactly the 4 configured Tabs (automatic Tab removed), got: {:?}",
+        "expected no automatic Tabs to remain, got: {:?}",
         layout.stdout
       )));
     }
-    for (position, name) in ["editor", "split", "runner", "shell"].iter().enumerate() {
-      if !layout
-        .stdout
-        .lines()
-        .any(|line| line == format!("TAB:{name}:{}", position + 1))
-      {
-        return Err(failure(format!(
-          "expected zmux Tab '{name}' at index {}, got: {:?}",
-          position + 1,
-          layout.stdout
-        )));
-      }
+    let workspaces: Vec<&str> = layout
+      .stdout
+      .lines()
+      .filter_map(|line| line.strip_prefix("WORKSPACE:"))
+      .collect();
+    if workspaces != ["work", "extra"] {
+      return Err(failure(format!(
+        "expected Workspaces [work, extra] in order, got: {workspaces:?}"
+      )));
+    }
+    let expected_tabs = ["editor:1", "split:2", "shell:3", "runner:1"];
+    let tabs: Vec<&str> = layout
+      .stdout
+      .lines()
+      .filter_map(|line| line.strip_prefix("TAB:"))
+      .collect();
+    if tabs != expected_tabs {
+      return Err(failure(format!("expected Tabs {expected_tabs:?}, got: {tabs:?}")));
     }
 
     self.wait_for_marker("root", "root")?;
     self.wait_for_marker("split", "split")?;
-    self.wait_for_marker("runner", "runner:present")?;
+    self.wait_for_marker("runner", "runner:present:tab")?;
     Ok(())
   }
 
   fn validate_environment(&self) -> Result<(), BoxError> {
     let content = fs::read_to_string(self.project.join("runner.marker"))?;
-    if content.lines().any(|line| line != "runner:present") {
+    if content.lines().any(|line| line != "runner:present:tab") {
       return Err(failure(format!(
         "unexpected marker content from session environment: {content:?}"
       )));

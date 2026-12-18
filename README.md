@@ -119,9 +119,10 @@ Backend names are case-insensitive. The selected backend executable must be
 installed and available in `PATH`. muxrs maps a session to a Herdr workspace, a
 window to a Herdr tab, and a pane to a Herdr pane. For zmux it maps a session to
 a Session, a window to a Tab, and each additional pane in a window to a new
-Tab; every such Tab lives in the Session's single Workspace, so muxrs windows
-never create zmux Workspaces. A zmux Tab owns the PTY that a tmux pane would
-own, and the window's Tab hosts its first pane because zmux has no splits.
+Tab. A zmux Tab owns the PTY that a tmux pane would own, and the window's Tab
+hosts its first pane because zmux has no splits. Windows are grouped into
+zmux Workspaces via the top-level `zmux.workspaces` registry and each
+window's `workspace` reference; see the zmux-specific section below.
 
 `--no-attach` is independent of `--if-exists`: it creates or reuses the
 workspace without launching the backend client. The supported policies are
@@ -135,13 +136,17 @@ existing session; selecting `replace` with tmux warns early and still errors if
 the session exists.
 
 For zmux, `--socket NAME` (or `MUXRS_ZMUX_SOCKET`) selects an independent Server
-instance. The same instance is used for creation and attachment. Window
-working directories are applied with a `cd` inside each Tab of the window,
-since the single Workspace has only one working directory. Features zmux cannot
-represent — layouts, explicit pane split direction, per-pane working
-directories, window/pane environment overrides, and explicit window indices —
-are logged and printed to the terminal, then skipped. Named panes are supported
-only by zmux and are rejected by tmux and Herdr.
+instance. The same instance is used for creation and attachment. The first
+declared zmux Workspace is the default: windows without a `workspace` reference
+belong to it, and attachment lands on it unless an explicit focus overrides it.
+A Workspace's `starting_dir` is the baseline directory for new Tabs in it; a
+window or pane `starting_dir` is applied with a `cd` inside its Tab on top of
+that baseline. Tab environment is injected at Tab creation with precedence
+session < window < pane. Features zmux cannot represent — layouts, explicit
+pane split direction, and explicit window indices — are logged and printed to
+the terminal, then skipped. Named panes are supported only by zmux and are
+rejected by tmux and Herdr. All `zmux.*` fields are silently ignored by the
+other backends.
 
 Herdr workspace labels are not guaranteed to be unique. If multiple workspaces
 match the configured name, muxrs reports an ambiguity instead of selecting one
@@ -249,12 +254,14 @@ A project can opt back into tmux and reuse existing workspaces with its local
 **ConfigSchema:**
 
 - `backend` (optional): Backend selector (`tmux`, `herdr`, or `zmux`). Backend selection precedence is `--backend` > `MUXRS_BACKEND` > config > `tmux`. Selector names are case-insensitive. Invalid CLI selectors fail; invalid environment selectors are ignored; invalid config selectors warn and fall back to `tmux`. In `--verify` mode, every invalid selector produces a warning but verification still succeeds.
+- `zmux` (optional): zmux-specific options (`workspaces` registry). Only the zmux backend reads this block; other backends ignore it. See the zmux-specific section below.
 - `if_exists` (optional): Default action when the configured workspace already exists (`reuse`, `fail`, `replace`, or `prompt`). Precedence is `--if-exists` > `MUXRS_IF_EXISTS` > local config > global config > `prompt`. Invalid environment or config values warn and fall back to the next source. `--verify` resolves and validates the effective policy without creating a workspace.
 
 **WindowSchema:**
 
 - `name` (required): Name of the window
 - `starting_dir` (optional): Starting directory for this window (overrides session default)
+- `workspace` (optional): Name of the zmux Workspace this window belongs to; references `zmux.workspaces`. Windows without a reference belong to the first declared zmux Workspace. Ignored by other backends.
 - `focus` (optional): If true, selects this window after session creation (also accepts legacy key `set_active`)
 - `command_before` (optional): Per-window command to run before each pane's commands (runs after session-level `command_before`)
 - `environment` (optional): Object of environment variables for this window's panes (overrides session-level vars with the same key)
@@ -265,9 +272,8 @@ A project can opt back into tmux and reuse existing workspaces with its local
 - `name` (optional): Pane name. zmux uses it as the Tab name for panes beyond the first in a window (the first pane's Tab is named after the window); tmux and Herdr reject named panes
 - `command` (optional): Array of commands to execute sequentially in the pane (e.g., `["nvim"]` or `["npm install", "npm run dev"]`)
 - `is_vertical_split` (optional): If true, split vertically; otherwise horizontal
-- `starting_dir` (optional): Working directory for this pane
-- `env` (optional): Environment variables for the pane's launched process. Herdr
-  supports this directly; tmux rejects pane environment configuration as
+- `starting_dir` (optional): Working directory for this pane. zmux applies it with a `cd` inside the pane's Tab on top of its Workspace's directory.
+- `env` (optional): Environment variables for the pane's launched process. Herdr and zmux support this (zmux injects it at Tab creation); tmux rejects pane environment configuration as
   unsupported.
 - `focus` (optional): If true, focuses this pane after all panes are created
 - `environment` (optional): Object of environment variables for this specific pane (overrides both session and window vars with the same key)
@@ -534,11 +540,13 @@ than silently ignored.
 
 ---
 
-## zmux-specific pane configuration
+## zmux-specific configuration
 
 Each window becomes a Tab named after the window, hosting its first pane; every
 further pane in the window becomes its own Tab. zmux sends startup commands
-with `cmd.tab.send`:
+with `cmd.tab.send`. Windows are grouped into zmux Workspaces with the
+top-level `zmux.workspaces` registry; each window references its Workspace by
+name:
 
 ```json
 {
@@ -547,22 +555,50 @@ with `cmd.tab.send`:
     "name": "my-project",
     "starting_dir": "/home/user/projects/my-project"
   },
-  "windows": [{
-    "name": "editor",
-    "panes": [
-      { "name": "main", "command": ["nvim"] },
-      { "name": "tests", "command": ["cargo test"] }
+  "zmux": {
+    "workspaces": [
+      { "name": "work", "starting_dir": "/home/user/projects/my-project", "set_active": true },
+      { "name": "shells", "starting_dir": "/tmp" }
     ]
-  }]
+  },
+  "windows": [
+    {
+      "name": "editor",
+      "workspace": "work",
+      "panes": [
+        { "name": "main", "command": ["nvim"] },
+        { "name": "tests", "command": ["cargo test"], "env": { "RUST_LOG": "debug" } }
+      ]
+    },
+    { "name": "terminal", "workspace": "shells" }
+  ]
 }
 ```
 
 The window Tab always takes the window name, so a first pane's `name` is
 superseded there; panes beyond the first receive a custom Tab name from their
-`name`, or `<window>-<n>` when unnamed. Window `starting_dir` is applied with
-a `cd` inside each of the window's Tabs. Layouts, explicit pane split
-direction, per-pane working directories, and window/pane environment
-overrides are reported on stdout/stderr and skipped.
+`name`, or `<window>-<n>` when unnamed.
+
+Workspace semantics:
+
+- The first workspace in the list is the default: windows without a
+  `workspace` reference belong to it, and attachment lands on it unless an
+  explicit focus overrides it. The automatic initial Workspace is repurposed
+  in place (rename + working directory) as the first workspace.
+- Declared workspaces are created even when no window references them. A
+  window referencing an undeclared workspace auto-creates it with the session
+  `starting_dir` as its directory and logs the issue to the terminal.
+- A workspace's `starting_dir` is the baseline directory for new Tabs in it.
+  A window or pane `starting_dir` is applied with a `cd` inside its Tab on
+  top of that baseline.
+- Tab environment is injected at Tab creation: session environment first,
+  then the window's `environment`, then the pane's `environment` and `env`,
+  each overriding the previous per key.
+- `set_active` on a workspace (also accepts `focus`) focuses its first Tab.
+  Explicit focus at workspace, window, or pane level wins over the default
+  first-Tab landing; the last explicit focus in the config wins.
+- Layouts and explicit pane split direction are reported on stdout/stderr and
+  skipped. All `zmux.*` fields are silently ignored by the other backends.
 
 ---
 

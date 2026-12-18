@@ -46,6 +46,18 @@
       "items": {
         "$ref": "#/$defs/WindowSchema"
       }
+    },
+    "zmux": {
+      "description": "zmux-specific options. Ignored by every other backend.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ZmuxConfigSchema"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     }
   },
   "required": [
@@ -227,6 +239,57 @@
             "string",
             "null"
           ]
+        },
+        "workspace": {
+          "description": "Name of the zmux Workspace this window's Tabs belong to.\n\nReferences an entry in `zmux.workspaces`. Windows without a reference\nbelong to the first declared zmux Workspace. Ignored by other backends.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "ZmuxConfigSchema": {
+      "description": "zmux-specific configuration.\n\nOnly the zmux backend reads this block; every other backend ignores it.",
+      "type": "object",
+      "properties": {
+        "workspaces": {
+          "description": "Workspaces to create in the Session, in creation order.\n\nThe first entry is the default Workspace: windows without a\n`workspace` reference belong to it, and attachment lands on it unless\nan explicit focus overrides it. Declared Workspaces are created even\nwhen no window references them.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ZmuxWorkspaceSchema"
+          }
+        }
+      }
+    },
+    "ZmuxWorkspaceSchema": {
+      "description": "A zmux Workspace within a Session.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name of the Workspace. Windows reference it via `workspace`.",
+          "type": "string"
+        },
+        "set_active": {
+          "description": "If true, focus this Workspace (its first Tab) after creation.\n\nAlso accepts the legacy key `focus` for consistency with windows.\nThe last explicit focus in the config wins.",
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "starting_dir": {
+          "description": "Starting directory for new Tabs in this Workspace.\n\nFalls back to the session directory. A window or pane `starting_dir`\nis still applied with a `cd` inside its Tab on top of this baseline.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
         }
       },
       "required": [

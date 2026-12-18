@@ -295,6 +295,7 @@ mod tests {
       vec![WindowSchema {
         name: "nvim".to_string(),
         starting_dir: Some("/etc/nothing".to_string()),
+        workspace: None,
         focus: None,
         index: None,
         layout: None,
